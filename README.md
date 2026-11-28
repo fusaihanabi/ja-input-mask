@@ -1,6 +1,6 @@
 # ja-input-mask
 
-[English](README.en.md) · [API](docs/API.md) · [ライブデモ](#開発とデモ) · [関連ライブラリ](#関連ライブラリ) · [設計・調査](docs/design.md) · [利用例](examples/README.md)
+[English](README.en.md) · [API](docs/API.md) · [ライブデモ](https://fusaihanabi.github.io/ja-input-mask/) · [関連ライブラリ](#関連ライブラリ) · [設計・調査](docs/design.md) · [利用例](examples/README.md)
 
 日本のWebフォーム向けの入力マスクです。全角数字、入力途中の値、選択範囲、貼り付け、日本語IMEを扱います。TypeScript型定義付きのESMで、ランタイム依存はありません。`ja-input-mask/core` はDOMの型やグローバルを使わず、Node.jsでも動作します。
 
@@ -12,7 +12,7 @@ npm公開後はパッケージ名でインストールできます。
 npm install ja-input-mask
 ```
 
-公開前は、このリポジトリで `npm ci` と `npm pack` を実行し、生成された `ja-input-mask-0.1.0.tgz` を利用側のプロジェクトでインストールできます。
+このリポジトリのコードを試す場合は `npm ci` と `npm pack` を実行し、生成された `ja-input-mask-0.1.1.tgz` を利用側のプロジェクトでインストールできます。
 
 ```ts
 import { applyInputMask, maskPostalCode } from 'ja-input-mask/core'
@@ -52,10 +52,10 @@ controller.sync() // 初期値やスクリプトで設定した値にも適用
 npm公開後は、公開版のバージョンを指定して `<script type="module">` から読み込めます。公開前にブラウザで使う場合は、`npm run build` で生成した `dist/` を静的サーバーに配置し、`./dist/dom.js` を読み込んでください。
 
 ```js
-import { attachInputMask } from 'https://cdn.jsdelivr.net/npm/ja-input-mask@0.1.0/dist/dom.js'
+import { attachInputMask } from 'https://cdn.jsdelivr.net/npm/ja-input-mask@0.1.1/dist/dom.js'
 ```
 
-UNPKGのURLは `https://unpkg.com/ja-input-mask@0.1.0/dist/dom.js` です。
+UNPKGのURLは `https://unpkg.com/ja-input-mask@0.1.1/dist/dom.js` です。
 
 ## プリセット
 
@@ -85,21 +85,21 @@ function validatePhoneOnSubmit(draft: string) {
 }
 ```
 
-`normalize-ja-input` で表記ゆれを正規化し、`ja-form-validators` で確定値を検証します。検証にはフィールドの `value` を使い、`rawValue` を使う場合は `complete` と拒否内容を先に確認してください。IME変換の確定とEnter送信を制御する用途には、開発中の `ja-ime-utils` があります。
+`normalize-ja-input` で表記ゆれを正規化し、`ja-form-validators` で確定値を検証します。検証にはフィールドの `value` を使い、`rawValue` を使う場合は `complete` と拒否内容を先に確認してください。IME変換の確定とEnter送信を制御する用途には `ja-ime-utils` を組み合わせられます。
 
 ## 関連ライブラリ
 
 Fusai Hanabi OSSでは、入力の整形に続く正規化・検証や、確定した値の処理に使えるライブラリを開発しています。 [Fusai Hanabi公式サイト](https://dl.fusai-hanabi.com/)
 
-| プロジェクト | 用途 | デモ・公開状況 |
+| プロジェクト | 用途 | デモ |
 | --- | --- | --- |
 | [normalize-ja-input](https://github.com/fusaihanabi/normalize-ja-input) | 全角・半角、空白、ハイフンなどの表記ゆれを正規化 | [ライブデモ](https://fusaihanabi.github.io/normalize-ja-input/) |
 | [ja-form-validators](https://github.com/fusaihanabi/ja-form-validators) | 郵便番号、電話番号、フリガナなどの入力を検証 | [ライブデモ](https://fusaihanabi.github.io/ja-form-validators/) |
 | [tiny-ja-date](https://github.com/fusaihanabi/tiny-ja-date) | 日本語の日付表示と営業日計算 | [ライブデモ](https://fusaihanabi.github.io/tiny-ja-date/) |
-| `ja-ime-utils` | IMEの変換状態を追跡し、Enter送信を制御 | 開発中 |
-| `ja-char-check` | 文字集合や文字コードの互換性、バイト数を検査 | 開発中 |
-| `tiny-ja-money` | 確定した円金額の読み取り、整形、税や按分の計算 | 開発中 |
-| `ja-zengin-utils` | 全銀カナと総合振込の固定長ファイルを処理 | 開発中 |
+| [ja-ime-utils](https://github.com/fusaihanabi/ja-ime-utils) | IMEの変換状態を追跡し、Enter送信を制御 | [ライブデモ](https://fusaihanabi.github.io/ja-ime-utils/) |
+| [ja-char-check](https://github.com/fusaihanabi/ja-char-check) | 文字集合や文字コードの互換性、バイト数を検査 | [ライブデモ](https://fusaihanabi.github.io/ja-char-check/) |
+| [tiny-ja-money](https://github.com/fusaihanabi/tiny-ja-money) | 確定した円金額の読み取り、整形、税や按分の計算 | [ライブデモ](https://fusaihanabi.github.io/tiny-ja-money/) |
+| [ja-zengin-utils](https://github.com/fusaihanabi/ja-zengin-utils) | 全銀カナと総合振込の固定長ファイルを処理 | [ライブデモ](https://fusaihanabi.github.io/ja-zengin-utils/) |
 
 ## 開発とデモ
 

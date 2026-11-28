@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- Linked all seven related projects and their live demos from both READMEs and the demo site.
+- Added links to the public ja-input-mask demo and repository and updated the installation and CDN examples to 0.1.1.
+
 ## 0.1.0
 
 - Added pure TypeScript masks for postal codes, domestic phone numbers, dates, birth dates, corporate numbers, invoice registration numbers, bank accounts and integer yen amounts.

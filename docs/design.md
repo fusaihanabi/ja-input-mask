@@ -34,7 +34,7 @@
 
 Chromeについては確定時の`input`が`compositionend`の前に来るケース、Firefoxについてはその前後の両方に`input`を追加する実装と従来の確定後の`input`が報告されている。Safari/WebKitでは`insertFromComposition`を含む順序と、確定キーと`compositionend`の順序差が報告されている。WebKitでは修正を有効化したあとに再び無効化された経緯もあり、ブラウザ名による分岐は置いていない。 [Mozillaの確定時イベントの調査](https://bugzilla.mozilla.org/show_bug.cgi?id=1305387) · [Firefoxの実装](https://bugzilla.mozilla.org/show_bug.cgi?id=2011114) · [WebKitの順序変更](https://bugs.webkit.org/show_bug.cgi?id=317127) · [W3C Input Events](https://www.w3.org/TR/input-events-2/)
 
-アダプターは `compositionstart` と `compositionupdate`、`InputEvent.isComposing` で書き換えを抑止し、`compositionend` で次のタスクに整形を予約する。確定時の追加`input`が同じタスク内に届く場合も、予約処理が最新のDOMを読む。確定後に届いた重複通知は、フィールドと選択が同じであれば処理を繰り返さない。`beforeinput` は編集前のキャプチャに使う。IME状態の追跡やEnter送信の制御には、開発中の `ja-ime-utils` がある。 [関連ライブラリ](../README.md#関連ライブラリ)
+アダプターは `compositionstart` と `compositionupdate`、`InputEvent.isComposing` で書き換えを抑止し、`compositionend` で次のタスクに整形を予約する。確定時の追加`input`が同じタスク内に届く場合も、予約処理が最新のDOMを読む。確定後に届いた重複通知は、フィールドと選択が同じであれば処理を繰り返さない。`beforeinput` は編集前のキャプチャに使う。IME状態の追跡やEnter送信の制御には `ja-ime-utils` を使える。 [関連ライブラリ](../README.md#関連ライブラリ)
 
 ### 自動テストと実IMEの確認手順
 
