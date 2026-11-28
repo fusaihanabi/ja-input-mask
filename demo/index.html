@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="日本向けWebフォームの入力をリアルタイムに整える、依存ゼロのTypeScriptライブラリ。日本語IME、全角数字、カーソルの動きをブラウザで試せます。">
+  <title>ja-input-mask｜日本語フォームの入力マスク</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./demo.js"></script>
+</head>
+<body id="top">
+  <nav class="site-nav" aria-label="ページ内ナビゲーション">
+    <div class="container nav-inner">
+      <a class="brand" href="#top">ja-input-mask</a>
+      <ul class="nav-links">
+        <li><a href="#demo">デモ</a></li>
+        <li><a href="#install">導入</a></li>
+        <li><a href="#api">API</a></li>
+        <li><a href="#cdn">CDN</a></li>
+        <li><a href="#related">関連ライブラリ</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <div class="container hero-inner">
+      <div class="hero-copy">
+        <p class="series">Fusai Hanabi OSS</p>
+        <h1>日本語フォームの入力を、<br>打ちながら整える。</h1>
+        <p class="lead">郵便番号、電話番号、日付、金額などを入力中に整形する、依存ゼロのTypeScriptライブラリです。日本語IMEの変換中は表示を書き換えず、確定後に整形します。</p>
+        <div class="actions hero-actions">
+          <a class="action primary" href="#demo">デモを試す</a>
+          <a class="action outline" href="#install">導入方法を見る</a>
+        </div>
+      </div>
+      <pre class="code-block hero-code" tabindex="0" aria-label="郵便番号の入力整形コード例"><code><span class="code-keyword">import</span> { maskPostalCode }
+  <span class="code-keyword">from</span> <span class="code-string">'ja-input-mask/core'</span>
+
+maskPostalCode(<span class="code-string">'１２３４５６７'</span>)
+<span class="code-comment">// '123-4567'</span></code></pre>
+    </div>
+  </header>
+
+  <main>
+    <section id="demo" class="page-section" aria-labelledby="demo-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="demo-heading">ライブデモ</h2>
+          <p>プリセットを選んで入力し、整形前後の値、カーソル位置、IMEの変換状態を確認できます。</p>
+        </div>
+        <div class="workbench">
+          <section class="panel editor" aria-labelledby="editor-title">
+            <h3 id="editor-title">入力を試す</h3>
+            <label for="preset">プリセット</label>
+            <select id="preset">
+              <option value="postalCode">郵便番号</option>
+              <option value="phoneNumber">電話番号（自動判定）</option>
+              <option value="mobilePhone">携帯電話番号</option>
+              <option value="landlinePhone">固定電話番号</option>
+              <option value="ipPhone">IP電話番号</option>
+              <option value="tollFree">フリーダイヤル</option>
+              <option value="date">日付</option>
+              <option value="birthDate">生年月日</option>
+              <option value="corporateNumber">法人番号</option>
+              <option value="invoiceNumber">インボイス登録番号</option>
+              <option value="bankAccount">銀行口座番号</option>
+              <option value="yen">日本円の金額</option>
+              <option value="custom">カスタム（英数字）</option>
+            </select>
+            <label for="entry">入力欄</label>
+            <input id="entry" type="text" autocomplete="off" spellcheck="false" aria-describedby="hint">
+            <p id="hint" class="hint"></p>
+            <div class="actions">
+              <button type="button" id="sample" class="primary">入力例を入れる</button>
+              <button type="button" id="reset" class="outline">クリア</button>
+            </div>
+            <fieldset>
+              <legend>入力オプション</legend>
+              <label><input type="checkbox" id="preserve-width"> 全角数字を維持</label>
+              <label><input type="checkbox" id="drop-invalid"> 不正文字を除去</label>
+              <label><input type="checkbox" id="truncate"> 超過した桁を除去</label>
+            </fieldset>
+          </section>
+          <section class="panel inspector" aria-labelledby="inspector-title">
+            <h3 id="inspector-title">入力の状態</h3>
+            <dl>
+              <div><dt>受け取った入力値</dt><dd><output id="incoming"></output></dd></div>
+              <div><dt>画面の値</dt><dd><output id="display"></output></dd></div>
+              <div><dt>マスクを除いた値</dt><dd><output id="raw"></output></dd></div>
+              <div><dt>選択範囲 <span>UTF-16</span></dt><dd><output id="selection"></output></dd></div>
+              <div><dt>IME</dt><dd><output id="ime"></output></dd></div>
+              <div><dt>形式</dt><dd><output id="complete"></output></dd></div>
+              <div><dt>拒否された文字</dt><dd><output id="rejected"></output></dd></div>
+            </dl>
+          </section>
+        </div>
+        <section class="panel events" aria-labelledby="events-title">
+          <div class="events-heading">
+            <h3 id="events-title">イベント履歴</h3>
+            <button type="button" id="clear-events" class="outline">履歴をクリア</button>
+          </div>
+          <ol id="log" aria-label="最新のイベントから表示"></ol>
+          <p id="empty-log" class="hint">入力操作を行うと履歴が表示されます。</p>
+        </section>
+      </div>
+    </section>
+
+    <section id="install" class="page-section tinted" aria-labelledby="install-heading">
+      <div class="container docs-grid">
+        <div class="section-head">
+          <h2 id="install-heading">導入</h2>
+          <p>ESMとTypeScriptの型定義を同梱しています。公開前はこのプロジェクトで <code>npm ci</code> と <code>npm pack</code> を実行して試せます。</p>
+        </div>
+        <div class="code-stack">
+          <h3>ローカルのパッケージから</h3>
+          <pre class="code-block" tabindex="0" aria-label="ローカルで生成したパッケージのインストールコマンド"><code>npm install ./ja-input-mask-0.1.0.tgz</code></pre>
+          <h3>npm公開後</h3>
+          <div class="copy-row">
+            <pre class="code-block" tabindex="0" aria-label="npm公開後のインストールコマンド"><code id="npm-command">npm install ja-input-mask</code></pre>
+            <button class="outline" type="button" data-copy="npm-command" aria-label="npmコマンドをコピー">コピー</button>
+          </div>
+          <p class="copy-status" role="status"></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="api" class="page-section" aria-labelledby="api-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="api-heading">API</h2>
+          <p>文字列を整形するコアはブラウザとNode.jsで使えます。実際の入力欄ではDOMアダプターが選択範囲とIMEを扱います。</p>
+        </div>
+        <dl class="api-list">
+          <div class="panel"><dt><code>maskPostalCode(value, options?)</code></dt><dd>プリセットで文字列を整形します。電話番号、日付、金額などにも対応しています。</dd></div>
+          <div class="panel"><dt><code>applyInputMask(state, mask, options?)</code></dt><dd>整形済みの値に加え、選択範囲、入力の完成状態、拒否された文字を返します。</dd></div>
+          <div class="panel"><dt><code>createInputMask(options)</code></dt><dd>プリセットやカスタム設定から、繰り返し使える純粋なマスク関数を作ります。</dd></div>
+          <div class="panel"><dt><code>attachInputMask(field, options)</code></dt><dd>入力欄にマスクを適用します。初期値には <code>sync()</code> を呼び出し、欄を破棄するときは <code>detach()</code> で解除します。</dd></div>
+        </dl>
+        <p class="section-link"><a href="./api.md">APIリファレンス（Markdown）</a></p>
+      </div>
+    </section>
+
+    <section id="cdn" class="page-section tinted" aria-labelledby="cdn-heading">
+      <div class="container docs-grid">
+        <div class="section-head">
+          <h2 id="cdn-heading">CDN</h2>
+          <p>npm公開後は、バージョンを指定してjsDelivrやUNPKGからESモジュールを読み込めます。</p>
+          <p>公開前は <code>npm run build</code> で生成した <code>dist/</code> を静的サーバーに置き、<code>./dist/dom.js</code> を読み込めます。</p>
+        </div>
+        <div class="code-stack">
+          <h3>jsDelivr</h3>
+          <div class="copy-row">
+            <pre class="code-block" tabindex="0" aria-label="jsDelivrのURL"><code id="jsdelivr-url">https://cdn.jsdelivr.net/npm/ja-input-mask@0.1.0/dist/dom.js</code></pre>
+            <button class="outline" type="button" data-copy="jsdelivr-url" aria-label="jsDelivrのURLをコピー">コピー</button>
+          </div>
+          <h3>UNPKG</h3>
+          <div class="copy-row">
+            <pre class="code-block" tabindex="0" aria-label="UNPKGのURL"><code id="unpkg-url">https://unpkg.com/ja-input-mask@0.1.0/dist/dom.js</code></pre>
+            <button class="outline" type="button" data-copy="unpkg-url" aria-label="UNPKGのURLをコピー">コピー</button>
+          </div>
+          <p class="copy-status" role="status"></p>
+          <h3>HTMLで使う</h3>
+          <pre class="code-block" tabindex="0" aria-label="CDNから読み込むHTML例"><code>&lt;label for="postal"&gt;郵便番号&lt;/label&gt;
+&lt;input id="postal" type="text" inputmode="numeric"&gt;
+&lt;script type="module"&gt;
+  import { attachInputMask } from
+    'https://unpkg.com/ja-input-mask@0.1.0/dist/dom.js'
+
+  attachInputMask(document.querySelector('#postal'), {
+    mask: { preset: 'postalCode' },
+  })
+&lt;/script&gt;</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="related" class="page-section" aria-labelledby="related-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="related-heading">関連ライブラリ</h2>
+          <p>入力の正規化、検証、確定した値の処理に使えるFusai Hanabi OSSのプロジェクトです。</p>
+        </div>
+        <ul class="related-grid" role="list">
+          <li class="panel related-card">
+            <h3>normalize-ja-input</h3>
+            <p>文字の幅、空白、ハイフンなどの表記ゆれを正規化します。</p>
+            <div class="related-links"><a href="https://github.com/fusaihanabi/normalize-ja-input" aria-label="normalize-ja-inputのGitHub">GitHub</a><a href="https://fusaihanabi.github.io/normalize-ja-input/" aria-label="normalize-ja-inputのライブデモ">ライブデモ</a></div>
+          </li>
+          <li class="panel related-card">
+            <h3>ja-form-validators</h3>
+            <p>郵便番号、電話番号、フリガナなどの入力を検証します。</p>
+            <div class="related-links"><a href="https://github.com/fusaihanabi/ja-form-validators" aria-label="ja-form-validatorsのGitHub">GitHub</a><a href="https://fusaihanabi.github.io/ja-form-validators/" aria-label="ja-form-validatorsのライブデモ">ライブデモ</a></div>
+          </li>
+          <li class="panel related-card">
+            <h3>tiny-ja-date</h3>
+            <p>日付や相対日付を日本語で表示し、営業日を計算します。</p>
+            <div class="related-links"><a href="https://github.com/fusaihanabi/tiny-ja-date" aria-label="tiny-ja-dateのGitHub">GitHub</a><a href="https://fusaihanabi.github.io/tiny-ja-date/" aria-label="tiny-ja-dateのライブデモ">ライブデモ</a></div>
+          </li>
+        </ul>
+
+        <h3 class="related-subhead">開発中の関連プロジェクト</h3>
+        <ul class="related-grid in-development" role="list">
+          <li class="panel related-card"><h4>ja-ime-utils</h4><p>IMEの変換状態を追跡し、確定とEnter送信のタイミングを制御します。</p></li>
+          <li class="panel related-card"><h4>ja-char-check</h4><p>文字集合や文字コードの互換性、バイト数を検査します。</p></li>
+          <li class="panel related-card"><h4>tiny-ja-money</h4><p>円金額の読み取りや整形、税額や按分の計算を行います。</p></li>
+          <li class="panel related-card"><h4>ja-zengin-utils</h4><p>全銀カナを扱い、総合振込の固定長ファイルを生成・解析します。</p></li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-legal">
+        <a lang="en" href="./LICENSE.txt">MIT Licensed.</a>
+        <a href="./NOTICE.txt">電話番号データの出典</a>
+      </div>
+      <a href="https://dl.fusai-hanabi.com/">dl.fusai-hanabi.com</a>
+      <span lang="en">Built for small Japanese form utilities.</span>
+    </div>
+  </footer>
+</body>
+</html>

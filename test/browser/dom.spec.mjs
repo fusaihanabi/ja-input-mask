@@ -1,0 +1,187 @@
+import { expect, test } from '@playwright/test'
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/')
+})
+
+async function attach(page, mask = { preset: 'postalCode' }) {
+  await page.evaluate(async (configuration) => {
+    const { attachInputMask } = await import('/lib/dom.js')
+    const input = document.createElement('input')
+    input.id = 'test-field'
+    document.body.prepend(input)
+    window.results = []
+    window.field = input
+    window.controller = attachInputMask(input, { mask: configuration, onChange(result) { window.results.push(result) } })
+    input.focus()
+  }, mask)
+  return page.locator('#test-field')
+}
+
+async function cursor(field, start, end = start, direction = 'none') {
+  await field.evaluate((input, range) => input.setSelectionRange(...range), [start, end, direction])
+}
+
+test('native typing, Backspace and Delete preserve the edit position', async ({ page }) => {
+  const field = await attach(page)
+  await field.pressSequentially('1234567')
+  await expect(field).toHaveValue('123-4567')
+  await expect(field).toHaveJSProperty('selectionStart', 8)
+  await cursor(field, 4)
+  await field.press('Backspace')
+  await expect(field).toHaveValue('124-567')
+  await expect(field).toHaveJSProperty('selectionStart', 2)
+  await cursor(field, 3)
+  await field.press('Delete')
+  await expect(field).toHaveValue('124-67')
+  await expect(field).toHaveJSProperty('selectionStart', 3)
+  await cursor(field, 2)
+  await field.press('9')
+  await expect(field).toHaveValue('129-467')
+  await expect(field).toHaveJSProperty('selectionStart', 3)
+})
+
+test('native range replacement, cut and replacing all text', async ({ page }) => {
+  const field = await attach(page)
+  await field.pressSequentially('1234567')
+  await cursor(field, 2, 6, 'backward')
+  await page.keyboard.insertText('９')
+  await expect(field).toHaveValue('129-67')
+  await expect(field).toHaveJSProperty('selectionStart', 3)
+  await cursor(field, 0, 3)
+  await field.press('ControlOrMeta+x')
+  await expect(field).toHaveValue('67')
+  await expect(field).toHaveJSProperty('selectionStart', 0)
+  await field.press('ControlOrMeta+a')
+  await page.keyboard.insertText('４２')
+  await expect(field).toHaveValue('42')
+  await expect(field).toHaveJSProperty('selectionStart', 2)
+})
+
+test('paste sequence reports invalid and overflow characters without losing the old suffix', async ({ page }) => {
+  const field = await attach(page, { preset: 'postalCode', invalid: 'drop', overflow: 'truncate' })
+  await field.pressSequentially('1234567')
+  await cursor(field, 1)
+  const result = await field.evaluate((input) => {
+    input.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', bubbles: true }))
+    input.setRangeText('🙂９', 1, 1, 'end')
+    input.dispatchEvent(new InputEvent('input', { inputType: 'insertFromPaste', bubbles: true }))
+    return window.results.at(-1)
+  })
+  await expect(field).toHaveValue('123-4567')
+  await expect(field).toHaveJSProperty('selectionStart', 1)
+  expect(result.rejected).toEqual([
+    { value: '🙂', index: 1, reason: 'invalid' }, { value: '９', index: 3, reason: 'overflow' },
+  ])
+})
+
+const orders = [
+  { name: 'input before compositionend', trailing: false, commitAfterEnd: false },
+  { name: 'input on both sides of compositionend', trailing: true, commitAfterEnd: false },
+  { name: 'final value written after compositionend', trailing: true, commitAfterEnd: true },
+]
+
+for (const order of orders) {
+  test(`synthetic IME sequence with ${order.name}`, async ({ page }) => {
+    const field = await attach(page, { preset: 'postalCode', invalid: 'drop' })
+    const during = await field.evaluate((input, sequence) => {
+      const composition = (type, data) => input.dispatchEvent(new CompositionEvent(type, { data, bubbles: true }))
+      const edit = (type, isComposing) => input.dispatchEvent(new InputEvent(type, {
+        inputType: 'insertCompositionText', isComposing, bubbles: true,
+      }))
+      composition('compositionstart', '')
+      composition('compositionupdate', 'あ１２３')
+      edit('beforeinput', true)
+      input.value = 'あ１２３'
+      input.setSelectionRange(1, 4, 'backward')
+      edit('input', true)
+      const interim = [input.value, input.selectionStart, input.selectionEnd, window.results.length, window.controller.isComposing]
+      if (!sequence.commitAfterEnd) {
+        input.value = '１２３４５６７'
+        edit('input', true)
+      }
+      composition('compositionend', '１２３４５６７')
+      if (sequence.trailing) {
+        input.value = '１２３４５６７'
+        edit('input', false)
+      }
+      return interim
+    }, order)
+    expect(during).toEqual(['あ１２３', 1, 4, 0, true])
+    await expect(field).toHaveValue('123-4567')
+    await expect(field).toHaveJSProperty('selectionStart', 8)
+    await field.evaluate((input) => input.dispatchEvent(new InputEvent('input', { bubbles: true })))
+    expect(await page.evaluate(() => window.results.length)).toBe(1)
+  })
+}
+
+test('isComposing alone suppresses editing until a non-composing input', async ({ page }) => {
+  const field = await attach(page, { preset: 'postalCode', invalid: 'drop' })
+  await field.evaluate((input) => {
+    input.value = 'あ１２３４'
+    input.dispatchEvent(new InputEvent('input', { isComposing: true, bubbles: true }))
+  })
+  await expect(field).toHaveValue('あ１２３４')
+  expect(await page.evaluate(() => window.results.length)).toBe(0)
+  await field.evaluate((input) => input.dispatchEvent(new InputEvent('input', { bubbles: true })))
+  await expect(field).toHaveValue('123-4')
+})
+
+test('duplicate attach is idempotent and detach cancels pending composition work', async ({ page }) => {
+  const field = await attach(page)
+  const sameController = await field.evaluate(async (input) => {
+    const { attachInputMask } = await import('/lib/dom.js')
+    const other = attachInputMask(input, { mask: { preset: 'yen' } })
+    return other === window.controller
+  })
+  expect(sameController).toBe(true)
+  await page.keyboard.insertText('１２３４')
+  await expect(field).toHaveValue('123-4')
+  expect(await page.evaluate(() => window.results.length)).toBe(1)
+  await field.evaluate((input) => {
+    input.dispatchEvent(new CompositionEvent('compositionstart'))
+    input.value = '１２３４５'
+    input.dispatchEvent(new CompositionEvent('compositionend'))
+    window.controller.detach()
+    window.controller.detach()
+  })
+  await expect(field).toHaveValue('１２３４５')
+  await field.press('6')
+  await expect(field).toHaveValue('１２３４５6')
+  expect(await page.evaluate(() => window.results.length)).toBe(1)
+  await field.evaluate(async (input) => {
+    const { attachInputMask } = await import('/lib/dom.js')
+    attachInputMask(input, { mask: { preset: 'yen' } }).sync()
+  })
+  await expect(field).toHaveValue('123,456')
+})
+
+test('textarea works and unsupported number input is rejected', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { attachInputMask } = await import('/lib/dom.js')
+    const number = document.createElement('input')
+    number.type = 'number'
+    const text = document.createElement('textarea')
+    text.value = '２０２４０２２９'
+    const date = attachInputMask(text, { mask: { preset: 'date' } }).sync().value
+    let rejected
+    try { attachInputMask(number, { mask: { preset: 'yen' } }) } catch (error) { rejected = error instanceof TypeError }
+    return { date, rejected }
+  })
+  expect(result).toEqual({ date: '2024/02/29', rejected: true })
+})
+
+test('interactive demo displays incoming text, display value, raw value and caret', async ({ page }) => {
+  await page.locator('#preset').selectOption('tollFree')
+  await page.locator('#sample').click()
+  await expect(page.locator('#entry')).toHaveValue('0800-123-4567')
+  await expect(page.locator('#incoming')).toHaveText('"０８００１２３４５６７"')
+  await expect(page.locator('#display')).toHaveText('"0800-123-4567"')
+  await expect(page.locator('#raw')).toHaveText('"08001234567"')
+  await expect(page.locator('#selection')).toHaveText(/^13–13 /)
+  await expect(page.locator('#ime')).toHaveText('待機中')
+  await expect(page.locator('#complete')).toHaveText('形式上は完成')
+  await expect(page.locator('#log')).toContainText('input')
+  await page.setViewportSize({ width: 360, height: 760 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360)
+})
