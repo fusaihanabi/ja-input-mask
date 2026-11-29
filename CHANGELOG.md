@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- Restore the previous phone value and selection when truncating a replacement would discard the prefix that selected a shorter layout.
+- Report newly inserted duplicate date separators as invalid while keeping the existing separator.
+
 ## 0.1.1
 
 - Linked all seven related projects and their live demos from both READMEs and the demo site.

@@ -114,7 +114,7 @@ function selection(state: InputSnapshot): Required<InputSnapshot> {
 }
 
 function tokenize(value: string, mask: Definition, separators: readonly string[], normalize: (text: string) => string,
-  allowed: RegExp): Token[] {
+  allowed: RegExp, separatorBoundary = 0): Token[] {
   const tokens: Token[] = []
   for (let start = 0; start < value.length;) {
     const character = String.fromCodePoint(value.codePointAt(start)!)
@@ -122,7 +122,8 @@ function tokenize(value: string, mask: Definition, separators: readonly string[]
       ? 'T' : mask.prefix === 'yen' && /^[-－−]$/u.test(character) ? '-' : undefined)
     const currency = mask.yen && /^[¥￥]$/u.test(character) && (start === 0 ||
       tokens.length === 1 && tokens[0]?.kind === 'prefix')
-    const separator = separators.find((candidate) => value.startsWith(candidate, start))
+    const separator = separators.find((candidate) => value.startsWith(candidate, start) &&
+      (start >= separatorBoundary || start + candidate.length <= separatorBoundary))
     const source = !prefix && separator ? separator : character
     const text = prefix || normalize(source)
     const kind = prefix ? 'prefix' : separator || currency ? 'separator' : allowed.test(text) ? 'data' : 'invalid'
@@ -133,16 +134,20 @@ function tokenize(value: string, mask: Definition, separators: readonly string[]
   return tokens
 }
 
-function matchingEdges(current: Required<InputSnapshot>, previous: InputSnapshot | undefined) {
+function matchingEdges(current: Required<InputSnapshot>, previous: Required<InputSnapshot> | undefined) {
   if (!previous) return { leading: 0, trailing: current.value.length }
-  const old = selection(previous)
-  const limit = Math.min(old.selectionStart, current.selectionStart)
+  const limit = Math.min(previous.selectionStart, current.selectionStart)
   let leading = 0
-  while (leading < limit && old.value[leading] === current.value[leading]) leading++
-  const trailingLimit = Math.min(old.value.length - old.selectionEnd, current.value.length - leading)
+  while (leading < limit && previous.value[leading] === current.value[leading]) leading++
+  const trailingLimit = Math.min(previous.value.length - previous.selectionEnd, current.value.length - leading)
   let trailing = 0
-  while (trailing < trailingLimit && old.value.at(-trailing - 1) === current.value.at(-trailing - 1)) trailing++
+  while (trailing < trailingLimit && previous.value.at(-trailing - 1) === current.value.at(-trailing - 1)) trailing++
   return { leading, trailing: current.value.length - trailing }
+}
+
+function rejectedCharacters(tokens: readonly Token[]): RejectedCharacter[] {
+  return tokens.flatMap<RejectedCharacter>((token) => token.rejection
+    ? [{ value: token.source, index: token.start, reason: token.rejection }] : [])
 }
 
 function remap(offset: number, pieces: readonly Piece[], tokens: readonly Token[], formatted: boolean): number {
@@ -208,22 +213,26 @@ function compileMask(mask: Definition, options: MaskOptions): InputMask {
       /^[-－−¥￥]/u.test(separator) && mask.yen) {
     throw new RangeError('separator characters must be distinct from data and field prefixes')
   }
-  const parse = (value: string) => tokenize(value, mask, separators, normalize, allowed)
+  const parse = (value: string, boundary?: number) => tokenize(value, mask, separators, normalize, allowed, boundary)
   const layoutFor = (data: Token[]) => mask.layout(mask.allowed ? '' : asciiDigits(data.map((token) => token.text).join('')))
 
   function format(state: InputState): MaskResult {
     const original = selection(state)
     if (state.isComposing) return { ...original, rawValue: state.value, complete: false, rejected: [], changed: false }
+    const previous = state.previous && selection(state.previous)
     const current = deletedSeparator(original, state.previous, state.inputType, parse, format)
-    const tokens = parse(current.value)
+    const { leading, trailing } = matchingEdges(current, previous)
+    // An inserted alias must not absorb the start of an intact multi-character date separator.
+    const separatorBoundary = mask.date && separator.length > 1 && current.value.startsWith(separator, trailing)
+      ? trailing : undefined
+    const tokens = parse(current.value, separatorBoundary)
     const data = tokens.filter((token) => token.kind === 'data')
     const initialLayout = layoutFor(data)
     const maximum = maxDigits ?? initialLayout?.length ?? mask.length ?? Infinity
-    const { leading, trailing } = matchingEdges(current, state.previous)
     const survived = (token: Token) => token.end <= leading || token.start >= trailing
 
     // When clipping a native edit, give existing suffix data the same priority as the prefix.
-    const priorities = overflow === 'truncate' && state.previous && data.length > maximum
+    const priorities = overflow === 'truncate' && previous && data.length > maximum
       ? [...data.filter(survived), ...data.filter((token) => !survived(token))] : data
     for (const token of priorities.slice(maximum)) {
       token.rejection = 'overflow'
@@ -232,35 +241,66 @@ function compileMask(mask: Definition, options: MaskOptions): InputMask {
 
     let previousFormatted: boolean | undefined
     const wasDecoration = (token: Token): boolean => {
-      if (!state.previous || !survived(token)) return false
+      if (!previous || !survived(token)) return false
       if (previousFormatted === undefined) {
-        const { rawValue } = format({ value: state.previous.value })
-        previousFormatted = format({ value: rawValue }).value === state.previous.value
+        const { rawValue } = format({ value: previous.value })
+        previousFormatted = format({ value: rawValue }).value === previous.value
       }
       return previousFormatted
     }
     let dataBefore = 0
-    let lastSeparatorAt = -1
+    let dateSeparator: Token | undefined
     for (const token of tokens) {
-      if (token.kind === 'data') dataBefore++
-      if (token.kind === 'separator') {
-        const currency = mask.yen && /^[¥￥]$/u.test(token.source)
-        const misplaced = dataBefore === 0 && !currency || mask.date &&
-          (!initialLayout?.breaks.includes(dataBefore) || lastSeparatorAt === dataBefore)
-        if (misplaced && !wasDecoration(token)) token.kind = 'invalid'
-        lastSeparatorAt = dataBefore
+      if (token.kind === 'data') {
+        dataBefore++
+        dateSeparator = undefined
       }
+      if (token.kind !== 'separator') continue
+      if (mask.date) {
+        if (dateSeparator) {
+          if (survived(token) && !survived(dateSeparator)) {
+            dateSeparator.kind = 'invalid'
+            dateSeparator = token
+          } else if (!wasDecoration(token)) {
+            token.kind = 'invalid'
+          }
+        } else if (initialLayout?.breaks.includes(dataBefore) || wasDecoration(token)) {
+          dateSeparator = token
+        } else {
+          token.kind = 'invalid'
+        }
+      } else if (dataBefore === 0 && !(mask.yen && /^[¥￥]$/u.test(token.source)) && !wasDecoration(token)) {
+        token.kind = 'invalid'
+      }
+    }
+    for (const token of tokens) {
       if (token.kind === 'invalid') {
         token.rejection = 'invalid'
         token.dropped = invalid === 'drop'
       }
     }
 
+    const digits = data.filter((token) => !token.dropped)
+    const layout = digits.length === data.length ? initialLayout : layoutFor(digits)
+    // Restore the edit if a shorter phone layout would clip away the prefix that selected it.
+    if (overflow === 'truncate' && maxDigits === undefined && initialLayout?.length === maximum &&
+        layout?.length !== maximum && previous && previous.selectionStart < previous.selectionEnd &&
+        leading === previous.selectionStart && current.value.length - trailing === previous.value.length - previous.selectionEnd) {
+      const restored = format(previous)
+      const previousLength = mask.layout(asciiDigits(restored.rawValue))?.length ?? 0
+      if (previousLength > maximum) {
+        const discarded = tokens.filter((token) => !survived(token))
+        for (const token of discarded) {
+          if (token.kind === 'data') token.rejection = 'overflow'
+        }
+        return { ...restored, ...previous, complete: restored.complete && restored.value === previous.value,
+          changed: true, rejected: rejectedCharacters(discarded) }
+      }
+    }
+
     const kept = tokens.filter((token) => !token.dropped)
     const accepted = kept.filter((token) => token.kind === 'data' || token.kind === 'prefix')
     const rawValue = accepted.map((token) => token.text).join('')
-    const digits = data.filter((token) => !token.dropped)
-    const layout = digits.length === data.length ? initialLayout : layoutFor(digits)
     const preserve = kept.some((token) => token.rejection)
     const formatted = !preserve && layout !== undefined
     const breaks = new Set(layout?.breaks)
@@ -280,9 +320,7 @@ function compileMask(mask: Definition, options: MaskOptions): InputMask {
     const selectionEnd = remap(current.selectionEnd, pieces, tokens, formatted)
     const complete = formatted && (mask.yen ? digits.length > 0 : digits.length === layout.length) &&
       (mask.prefix !== 'invoice' || rawValue.startsWith('T'))
-    const rejected = tokens.flatMap<RejectedCharacter>((token) => token.rejection
-      ? [{ value: token.source, index: token.start, reason: token.rejection }] : [])
-    return { value, rawValue, complete, rejected, selectionStart, selectionEnd,
+    return { value, rawValue, complete, rejected: rejectedCharacters(tokens), selectionStart, selectionEnd,
       selectionDirection: current.selectionDirection, changed: value !== original.value ||
         selectionStart !== original.selectionStart || selectionEnd !== original.selectionEnd }
   }

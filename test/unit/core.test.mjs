@@ -55,6 +55,40 @@ test('phone field presets apply their own layout only', () => {
   assert.equal(maskTollFree('08001234567'), '0800-123-4567')
 })
 
+test('phone prefix replacement restores the selection if clipping would undo the new layout', () => {
+  const value = '030-1234-5678'
+  const state = { value, selectionStart: 2, inputType: 'insertText',
+    previous: { value: '090-1234-5678', selectionStart: 1, selectionEnd: 2, selectionDirection: 'backward' } }
+  const options = { overflow: 'truncate' }
+  assert.deepEqual(applyInputMask(state, 'phoneNumber', options), {
+    value: '090-1234-5678', rawValue: '09012345678', selectionStart: 1, selectionEnd: 2,
+    selectionDirection: 'backward', complete: true, changed: true,
+    rejected: [{ index: 1, value: '3', reason: 'overflow' }],
+  })
+
+  const accepted = applyInputMask({ ...state, value: '03-1234-5678',
+    previous: { ...state.previous, selectionEnd: 3 } }, 'phoneNumber', options)
+  assert.equal(accepted.value, '03-1234-5678')
+  assert.equal(accepted.complete, true)
+  assert.deepEqual(accepted.rejected, [])
+  assert.equal(applyInputMask(state, 'phoneNumber').value, value)
+  assert.equal(applyInputMask(state, 'phoneNumber', { ...options, maxDigits: 10 }).value, '00-1234-5678')
+  assert.equal(applyInputMask({ value }, 'phoneNumber', options).value, '03-0123-4567')
+
+  const unformatted = applyInputMask({ ...state, value: '03012345678',
+    previous: { ...state.previous, value: '09012345678' } }, 'phoneNumber', options)
+  assert.equal(unformatted.value, '09012345678')
+  assert.equal(unformatted.complete, false)
+  assert.deepEqual(unformatted.rejected, [{ index: 1, value: '3', reason: 'overflow' }])
+})
+
+test('toll-free prefix replacement reports all digits discarded when restoring the field', () => {
+  const result = applyInputMask({ value: '０１２０-123-4567', selectionStart: 4, inputType: 'insertFromPaste',
+    previous: { value: '0800-123-4567', selectionStart: 0, selectionEnd: 4 } }, 'tollFree', { overflow: 'truncate' })
+  assert.equal(result.value, '0800-123-4567')
+  assert.deepEqual(result.rejected, ['０', '１', '２', '０'].map((value, index) => ({ index, value, reason: 'overflow' })))
+})
+
 test('identifier presets preserve leading zeros and invoice uses a typed T', () => {
   assert.equal(maskCorporateNumber('０００１２３４５６７８９０'), '0001234567890')
   assert.equal(maskBankAccount('０００１２３４'), '0001234')
@@ -81,6 +115,51 @@ test('complete describes the shape, including for impossible calendar dates', ()
   assert.equal(ambiguous.complete, false)
   assert.deepEqual(ambiguous.rejected, [{ index: 6, value: '/', reason: 'invalid' }])
   assert.equal(maskDate('2024/02/29', { separator: '' }), '20240229')
+})
+
+test('date masks reject newly inserted duplicate separators on either side of the existing one', () => {
+  for (const index of [4, 5]) {
+    const state = { value: '2024//02/29', selectionStart: index + 1, inputType: 'insertText',
+      previous: { value: '2024/02/29', selectionStart: index } }
+    const rejected = [{ index, value: '/', reason: 'invalid' }]
+    const preserved = applyInputMask(state, 'date')
+    assert.equal(preserved.value, state.value)
+    assert.equal(preserved.selectionStart, index + 1)
+    assert.equal(preserved.complete, false)
+    assert.deepEqual(preserved.rejected, rejected)
+    const dropped = applyInputMask(state, 'date', { invalid: 'drop' })
+    assert.equal(dropped.value, state.previous.value)
+    assert.equal(dropped.selectionStart, index)
+    assert.equal(dropped.complete, true)
+    assert.deepEqual(dropped.rejected, rejected)
+  }
+})
+
+test('date masks reject pasted duplicates and relocate both surviving separators after a cut', () => {
+  const pasted = applyInputMask({ value: '2024/／02/29', inputType: 'insertFromPaste', previous: { value: '' } }, 'date')
+  assert.equal(pasted.value, '2024/／02/29')
+  assert.deepEqual(pasted.rejected, [{ index: 5, value: '／', reason: 'invalid' }])
+
+  const cut = applyInputMask({ value: '2024//29', selectionStart: 5, inputType: 'deleteByCut',
+    previous: { value: '2024/02/29', selectionStart: 5, selectionEnd: 7 } }, 'date')
+  assert.equal(cut.value, '2024/29')
+  assert.deepEqual(cut.rejected, [])
+})
+
+test('date masks still identify new duplicate separators in a draft with an existing rejection', () => {
+  const result = applyInputMask({ value: '2024///02/29', selectionStart: 5, inputType: 'insertText',
+    previous: { value: '2024//02/29', selectionStart: 4 } }, 'date')
+  assert.equal(result.value, '2024///02/29')
+  assert.deepEqual(result.rejected, [
+    { index: 4, value: '/', reason: 'invalid' }, { index: 6, value: '/', reason: 'invalid' },
+  ])
+})
+
+test('a new date separator alias does not consume part of a surviving multi-character separator', () => {
+  const result = applyInputMask({ value: '2024---02--29', selectionStart: 5, inputType: 'insertText',
+    previous: { value: '2024--02--29', selectionStart: 4 } }, 'date', { separator: '--', invalid: 'drop' })
+  assert.equal(result.value, '2024--02--29')
+  assert.deepEqual(result.rejected, [{ index: 4, value: '-', reason: 'invalid' }])
 })
 
 test('invalid and overflow input survive by default and can be removed explicitly', () => {

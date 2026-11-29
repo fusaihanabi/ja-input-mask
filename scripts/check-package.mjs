@@ -13,9 +13,11 @@ const temporaryRoot = await realpath(tmpdir())
 const consumer = await realpath(await mkdtemp(join(temporaryRoot, 'ja-input-mask-package-')))
 assert.equal(dirname(consumer), temporaryRoot)
 const node = (args, cwd) => execFileSync(process.execPath, args, { cwd, encoding: 'utf8' })
+// The temporary pack and install still need to write files during a publish dry run.
+const npm = (args, cwd) => node([npmCli, '--dry-run=false', ...args], cwd)
 
 try {
-  const [pack] = JSON.parse(node([npmCli, 'pack', '--json', '--pack-destination', consumer], project))
+  const [pack] = JSON.parse(npm(['pack', '--json', '--pack-destination', consumer], project))
   const files = new Set(pack.files.map(({ path }) => path))
   for (const file of ['dist/index.js', 'dist/index.d.ts', 'dist/landline-data.js', 'dist/core.js',
     'dist/core.d.ts', 'dist/dom.js', 'dist/dom.d.ts', 'README.md', 'README.en.md', 'CHANGELOG.md',
@@ -24,7 +26,7 @@ try {
   }
   assert.ok([...files].every((path) => /^(dist\/|docs\/|examples\/|README|CHANGELOG|LICENSE|NOTICE|package\.json)/u.test(path)))
   await writeFile(join(consumer, 'package.json'), '{"private":true,"type":"module"}\n')
-  node([npmCli, 'install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', join(consumer, pack.filename)], consumer)
+  npm(['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', join(consumer, pack.filename)], consumer)
   const installed = JSON.parse(await readFile(join(consumer, 'node_modules/ja-input-mask/package.json'), 'utf8'))
   assert.deepEqual(installed.dependencies ?? {}, {})
   node(['--input-type=module', '--eval', `

@@ -22,6 +22,8 @@ All take `(value: string, options?: MaskOptions)` and return a string. `maskYen`
 
 Separators appear when the following group starts. Postal and phone masks accept common dash variants and phone masks accept spaces between digits. Date masks accept `/`, `.`, and common dash variants at the year and month boundaries, including full-width variants. Ambiguous dates such as `2024/2/29` remain visible and incomplete under the default policy. National and international dialing syntax such as `+81`, extensions, and service numbers outside the listed presets stays available as an unformatted draft.
 
+Date masks report duplicate separators at the same boundary as invalid. With a `previous` snapshot, a separator that survived the edit takes priority over a newly inserted one. Without that history, the first separator at each boundary takes priority.
+
 ## Stateful formatting
 
 ```ts
@@ -52,7 +54,7 @@ custom({ value: 'AB１２３' }).value // 'AB · 123'
 | `maxDigits` | Positive maximum for data tokens, with a preset default where applicable. Prefixes are excluded. A custom mask counts accepted Unicode code points. A limit override leaves the preset completion length intact. |
 | `fullWidthDigits` | `'convert'` (default) folds `０`–`９` to ASCII. `'preserve'` retains full-width data, with phone layout still inferred from digit values. |
 | `invalid` | `'preserve'` (default) or `'drop'` |
-| `overflow` | `'preserve'` (default) or `'truncate'`. A native edit with a usable `previous` snapshot retains existing data before accepting new excess digits. |
+| `overflow` | `'preserve'` (default) or `'truncate'`. A native edit with a usable `previous` snapshot retains existing data before accepting new excess digits. If a replacement shortens the automatic phone limit and truncation would discard the prefix that selected it, the previous value and selection are restored. Discarded digits are reported as `overflow` at their post-edit offsets. |
 | `allowNegative` | Yen only. Defaults to `true`. |
 | `groups` | Custom masks only. Non-empty list of positive group sizes. The sum defines the default limit and completion length. |
 | `allowed` | Custom masks only. Regex that must match each complete code point after width handling. The regex is copied with `g`, `m`, and `y` removed. The default accepts ASCII and full-width digits. |

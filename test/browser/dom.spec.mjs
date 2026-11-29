@@ -58,6 +58,53 @@ test('native range replacement, cut and replacing all text', async ({ page }) =>
   await expect(field).toHaveJSProperty('selectionStart', 2)
 })
 
+test('a clipped phone prefix replacement restores the original selection for the next edit', async ({ page }) => {
+  const field = await attach(page, { preset: 'phoneNumber', overflow: 'truncate' })
+  await field.fill('09012345678')
+  await cursor(field, 1, 2, 'backward')
+  await page.keyboard.insertText('3')
+  await expect(field).toHaveValue('090-1234-5678')
+  await expect(field).toHaveJSProperty('selectionStart', 1)
+  await expect(field).toHaveJSProperty('selectionEnd', 2)
+  await expect(field).toHaveJSProperty('selectionDirection', 'backward')
+  const result = await page.evaluate(() => window.results.at(-1))
+  expect(result.complete).toBe(true)
+  expect(result.rejected).toEqual([{ value: '3', index: 1, reason: 'overflow' }])
+
+  await cursor(field, 1, 3, 'backward')
+  await page.keyboard.insertText('3')
+  await expect(field).toHaveValue('03-1234-5678')
+  expect(await page.evaluate(() => window.results.at(-1).rejected)).toEqual([])
+})
+
+for (const invalid of ['preserve', 'drop']) {
+  test(`date fields report duplicate separators when invalid is ${invalid}`, async ({ page }) => {
+    const field = await attach(page, { preset: 'date', invalid })
+    const drop = invalid === 'drop'
+    await field.fill('20240229')
+    await cursor(field, 4)
+    await page.keyboard.insertText('/')
+    await expect(field).toHaveValue(drop ? '2024/02/29' : '2024//02/29')
+    await expect(field).toHaveJSProperty('selectionStart', drop ? 4 : 5)
+    const typed = await page.evaluate(() => window.results.at(-1))
+    expect(typed.complete).toBe(drop)
+    expect(typed.rejected).toEqual([{ value: '/', index: 4, reason: 'invalid' }])
+
+    await field.fill('20240229')
+    await cursor(field, 5)
+    const pasted = await field.evaluate((input) => {
+      input.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', bubbles: true }))
+      input.setRangeText('／', 5, 5, 'end')
+      input.dispatchEvent(new InputEvent('input', { inputType: 'insertFromPaste', bubbles: true }))
+      return window.results.at(-1)
+    })
+    await expect(field).toHaveValue(drop ? '2024/02/29' : '2024/／02/29')
+    await expect(field).toHaveJSProperty('selectionStart', drop ? 5 : 6)
+    expect(pasted.complete).toBe(drop)
+    expect(pasted.rejected).toEqual([{ value: '／', index: 5, reason: 'invalid' }])
+  })
+}
+
 test('paste sequence reports invalid and overflow characters without losing the old suffix', async ({ page }) => {
   const field = await attach(page, { preset: 'postalCode', invalid: 'drop', overflow: 'truncate' })
   await field.pressSequentially('1234567')
