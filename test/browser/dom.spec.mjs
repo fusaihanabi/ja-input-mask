@@ -77,6 +77,49 @@ test('a clipped phone prefix replacement restores the original selection for the
   expect(await page.evaluate(() => window.results.at(-1).rejected)).toEqual([])
 })
 
+test('native phone insertion restores the caret and keeps the existing number', async ({ page }) => {
+  const field = await attach(page, { preset: 'phoneNumber', overflow: 'truncate' })
+  await field.fill('09012345678')
+  await cursor(field, 1)
+  await page.keyboard.insertText('3')
+  await expect(field).toHaveValue('090-1234-5678')
+  await expect(field).toHaveJSProperty('selectionStart', 1)
+  await expect(field).toHaveJSProperty('selectionEnd', 1)
+  const result = await page.evaluate(() => window.results.at(-1))
+  expect(result.complete).toBe(true)
+  expect(result.rejected).toEqual([{ value: '3', index: 1, reason: 'overflow' }])
+})
+
+test('phone paste restores the caret when existing digits would be lost and accepts a safe replacement', async ({ page }) => {
+  const field = await attach(page, { preset: 'phoneNumber', overflow: 'truncate' })
+  await field.fill('09012345678')
+  const paste = (text) => field.evaluate((input, text) => {
+    input.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', bubbles: true }))
+    input.setRangeText(text, input.selectionStart, input.selectionEnd, 'end')
+    input.dispatchEvent(new InputEvent('input', { inputType: 'insertFromPaste', bubbles: true }))
+    return window.results.at(-1)
+  }, text)
+
+  await cursor(field, 1)
+  const restored = await paste('３🙂１')
+  await expect(field).toHaveValue('090-1234-5678')
+  await expect(field).toHaveJSProperty('selectionStart', 1)
+  await expect(field).toHaveJSProperty('selectionEnd', 1)
+  expect(restored.complete).toBe(true)
+  expect(restored.rejected).toEqual([
+    { value: '３', index: 1, reason: 'overflow' }, { value: '🙂', index: 2, reason: 'invalid' },
+    { value: '１', index: 4, reason: 'overflow' },
+  ])
+
+  await cursor(field, 1, 4)
+  const accepted = await paste('３９')
+  await expect(field).toHaveValue('03-1234-5678')
+  await expect(field).toHaveJSProperty('selectionStart', 2)
+  await expect(field).toHaveJSProperty('selectionEnd', 2)
+  expect(accepted.complete).toBe(true)
+  expect(accepted.rejected).toEqual([{ value: '９', index: 2, reason: 'overflow' }])
+})
+
 for (const invalid of ['preserve', 'drop']) {
   test(`date fields report duplicate separators when invalid is ${invalid}`, async ({ page }) => {
     const field = await attach(page, { preset: 'date', invalid })

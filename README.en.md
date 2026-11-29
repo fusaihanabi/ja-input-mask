@@ -12,7 +12,7 @@ Install by package name once the package is published on npm.
 npm install ja-input-mask
 ```
 
-To try this checkout, run `npm ci` and `npm pack`, then install the resulting `ja-input-mask-0.1.2.tgz` in your project.
+To try this checkout, run `npm ci` and `npm pack`, then install the resulting `ja-input-mask-0.1.3.tgz` in your project.
 
 ```ts
 import { applyInputMask, maskPostalCode } from 'ja-input-mask/core'
@@ -48,10 +48,10 @@ Presets cover postal codes, domestic phone numbers (automatic, mobile, landline,
 Once published on npm, import a specific release from a `<script type="module">`. Before release, run `npm run build`, serve the generated `dist/` directory with your site, and import `./dist/dom.js`.
 
 ```js
-import { attachInputMask } from 'https://cdn.jsdelivr.net/npm/ja-input-mask@0.1.2/dist/dom.js'
+import { attachInputMask } from 'https://cdn.jsdelivr.net/npm/ja-input-mask@0.1.3/dist/dom.js'
 ```
 
-The UNPKG URL is `https://unpkg.com/ja-input-mask@0.1.2/dist/dom.js`.
+The UNPKG URL is `https://unpkg.com/ja-input-mask@0.1.3/dist/dom.js`.
 
 ## Related libraries
 

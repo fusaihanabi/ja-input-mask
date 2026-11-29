@@ -89,6 +89,66 @@ test('toll-free prefix replacement reports all digits discarded when restoring t
   assert.deepEqual(result.rejected, ['０', '１', '２', '０'].map((value, index) => ({ index, value, reason: 'overflow' })))
 })
 
+test('phone insertion and paste restore the number if a shorter limit would drop existing digits', () => {
+  const cases = [
+    { preset: 'phoneNumber', previousValue: '090-1234-5678', inputType: 'insertText', text: '3',
+      rejected: [{ index: 1, value: '3', reason: 'overflow' }] },
+    { preset: 'phoneNumber', previousValue: '090-1234-5678', inputType: 'insertFromPaste', text: '３🙂１',
+      rejected: [{ index: 1, value: '３', reason: 'overflow' }, { index: 2, value: '🙂', reason: 'invalid' },
+        { index: 4, value: '１', reason: 'overflow' }] },
+    { preset: 'tollFree', previousValue: '0800-123-4567', inputType: 'insertFromPaste', text: '120',
+      rejected: [{ index: 1, value: '1', reason: 'overflow' }, { index: 2, value: '2', reason: 'overflow' },
+        { index: 3, value: '0', reason: 'overflow' }] },
+  ]
+  for (const { preset, previousValue, inputType, text, rejected } of cases) {
+    const previous = { value: previousValue, selectionStart: 1 }
+    const value = previousValue[0] + text + previousValue.slice(1)
+    const result = applyInputMask({ value, selectionStart: 1 + text.length, inputType, previous },
+      preset, { overflow: 'truncate' })
+    assert.deepEqual(result, {
+      value: previousValue, rawValue: previousValue.replaceAll('-', ''), selectionStart: 1, selectionEnd: 1,
+      selectionDirection: 'none', complete: true, changed: true, rejected,
+    })
+  }
+})
+
+test('phone edits preserve existing digits even when the clipped result fits the shorter layout', () => {
+  const previous = { value: '0903123456789', selectionStart: 1, selectionEnd: 3 }
+  const draft = { value: '033123456789', selectionStart: 2, inputType: 'insertText', previous }
+  const restored = applyInputMask(draft, 'phoneNumber', { overflow: 'truncate' })
+  assert.equal(restored.value, previous.value)
+  assert.deepEqual([restored.selectionStart, restored.selectionEnd], [1, 3])
+  assert.deepEqual(restored.rejected, [{ index: 1, value: '3', reason: 'overflow' }])
+
+  const clipped = applyInputMask(draft, 'phoneNumber', { overflow: 'truncate', maxDigits: 10 })
+  assert.equal(clipped.value, '03-1234-5678')
+  assert.equal(clipped.complete, true)
+})
+
+test('phone edits use normal clipping when the shorter limit can be kept or rollback is unavailable', () => {
+  const previous = { value: '090-1234-5678', selectionStart: 1 }
+  const options = { overflow: 'truncate' }
+  const draft = { value: '0390-1234-5678', selectionStart: 2, inputType: 'insertText' }
+
+  const ordinary = applyInputMask({ value: '090-91234-5678', selectionStart: 5, inputType: 'insertText',
+    previous: { ...previous, selectionStart: 4 } }, 'phoneNumber', options)
+  assert.equal(ordinary.value, previous.value)
+  assert.equal(ordinary.selectionStart, 4)
+  assert.deepEqual(ordinary.rejected, [{ index: 4, value: '9', reason: 'overflow' }])
+
+  const replacement = applyInputMask({ value: '0３９1234-5678', selectionStart: 3, inputType: 'insertFromPaste',
+    previous: { ...previous, selectionEnd: 4 } }, 'phoneNumber', options)
+  assert.equal(replacement.value, '03-1234-5678')
+  assert.equal(replacement.complete, true)
+  assert.deepEqual(replacement.rejected, [{ index: 2, value: '９', reason: 'overflow' }])
+
+  assert.equal(applyInputMask(draft, 'phoneNumber', options).value, '03-9012-3456')
+  assert.equal(applyInputMask({ ...draft, previous: { ...previous, value: '090-1234-5677' } },
+    'phoneNumber', options).value, '03-9012-3456')
+  assert.equal(applyInputMask({ ...draft, previous }, 'phoneNumber', { ...options, maxDigits: 10 }).value, '090-1234-567')
+  assert.equal(applyInputMask({ ...draft, previous }, 'phoneNumber', { overflow: 'preserve' }).value, draft.value)
+})
+
 test('identifier presets preserve leading zeros and invoice uses a typed T', () => {
   assert.equal(maskCorporateNumber('０００１２３４５６７８９０'), '0001234567890')
   assert.equal(maskBankAccount('０００１２３４'), '0001234')

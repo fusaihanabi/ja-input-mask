@@ -234,7 +234,8 @@ function compileMask(mask: Definition, options: MaskOptions): InputMask {
     // When clipping a native edit, give existing suffix data the same priority as the prefix.
     const priorities = overflow === 'truncate' && previous && data.length > maximum
       ? [...data.filter(survived), ...data.filter((token) => !survived(token))] : data
-    for (const token of priorities.slice(maximum)) {
+    const excess = priorities.slice(maximum)
+    for (const token of excess) {
       token.rejection = 'overflow'
       token.dropped = overflow === 'truncate'
     }
@@ -282,10 +283,11 @@ function compileMask(mask: Definition, options: MaskOptions): InputMask {
 
     const digits = data.filter((token) => !token.dropped)
     const layout = digits.length === data.length ? initialLayout : layoutFor(digits)
-    // Restore the edit if a shorter phone layout would clip away the prefix that selected it.
-    if (overflow === 'truncate' && maxDigits === undefined && initialLayout?.length === maximum &&
-        layout?.length !== maximum && previous && previous.selectionStart < previous.selectionEnd &&
-        leading === previous.selectionStart && current.value.length - trailing === previous.value.length - previous.selectionEnd) {
+    // A shorter phone layout may clip either existing digits or the prefix that selected it.
+    if (overflow === 'truncate' && maxDigits === undefined && initialLayout?.length === maximum && excess.length > 0 &&
+        previous && leading === previous.selectionStart &&
+        current.value.length - trailing === previous.value.length - previous.selectionEnd &&
+        data.some((token) => !survived(token)) && (layout?.length !== maximum || excess.some(survived))) {
       const restored = format(previous)
       const previousLength = mask.layout(asciiDigits(restored.rawValue))?.length ?? 0
       if (previousLength > maximum) {

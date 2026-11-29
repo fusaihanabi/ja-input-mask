@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Restore the previous phone number and caret when inserting or pasting digits would trigger a shorter automatic limit and discard existing digits.
+
 ## 0.1.2
 
 - Restore the previous phone value and selection when truncating a replacement would discard the prefix that selected a shorter layout.
