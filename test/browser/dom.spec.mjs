@@ -49,6 +49,152 @@ async function attachForm(page, defaultValue = '１２３４５６７', external
   return field
 }
 
+async function historyInput(field, inputType, nativeValue) {
+  return field.evaluate((input, { inputType, nativeValue }) => {
+    input.dispatchEvent(new InputEvent('beforeinput', { inputType, bubbles: true, cancelable: true }))
+    if (nativeValue !== undefined) input.value = nativeValue
+    const event = new InputEvent('input', { inputType, bubbles: true })
+    const previousCount = window.results.length
+    input.dispatchEvent(event)
+    return { value: input.value, selection: [input.selectionStart, input.selectionEnd, input.selectionDirection],
+      notifications: window.results.length - previousCount, sameEvent: window.notifications.at(-1)?.event === event,
+      result: window.results.at(-1) }
+  }, { inputType, nativeValue })
+}
+
+for (const continued of [false, true]) {
+  test(`Undo and Redo restore a masked edit${continued ? ' followed by ordinary typing' : ''}`, async ({ page, browserName }) => {
+    const field = await attach(page)
+    await field.evaluate((input) => {
+      window.nativeHistoryEvents = 0
+      input.addEventListener('input', (event) => {
+        if (event.isTrusted && (event.inputType === 'historyUndo' || event.inputType === 'historyRedo')) {
+          window.nativeHistoryEvents++
+        }
+      })
+      input.value = '123'
+      input.setSelectionRange(3, 3)
+      window.controller.sync()
+    })
+    const step = async (type, value) => {
+      const count = await page.evaluate(() => window.nativeHistoryEvents)
+      const previousValue = await field.inputValue()
+      await field.press(type === 'historyUndo' ? 'ControlOrMeta+z' : 'ControlOrMeta+Shift+z')
+      const fired = (await page.evaluate(() => window.nativeHistoryEvents)) > count
+      if (browserName === 'firefox' && !fired) {
+        // Firefox can clear the native stack after a programmatic value write.
+        await expect(field).toHaveValue(previousValue)
+        await historyInput(field, type)
+      } else {
+        expect(fired).toBe(true)
+      }
+      await expect(field).toHaveValue(value)
+      return fired
+    }
+    await field.press('4')
+    await expect(field).toHaveValue('123-4')
+    if (continued) {
+      await field.press('5')
+      await expect(field).toHaveValue('123-45')
+      expect(await step('historyUndo', '123-4')).toBe(true)
+    }
+    await step('historyUndo', '123')
+    await expect(field).toHaveJSProperty('selectionStart', 3)
+    await step('historyRedo', '123-4')
+    await expect(field).toHaveJSProperty('selectionStart', 5)
+    if (continued) await step('historyRedo', '123-45')
+    expect(await page.evaluate(() => window.notifications.map(({ event }) => event?.inputType))).toEqual(continued
+      ? [undefined, 'insertText', 'insertText', 'historyUndo', 'historyUndo', 'historyRedo', 'historyRedo']
+      : [undefined, 'insertText', 'historyUndo', 'historyRedo'])
+  })
+}
+
+test('Undo restores a replaced selection and Redo reports the applied result once', async ({ page }) => {
+  const field = await attach(page)
+  await field.fill('1234567')
+  await cursor(field, 2, 6, 'backward')
+  await page.keyboard.insertText('９')
+  await expect(field).toHaveValue('129-67')
+  const undone = await historyInput(field, 'historyUndo')
+  expect(undone).toMatchObject({ value: '123-4567', selection: [2, 6, 'backward'], notifications: 1, sameEvent: true,
+    result: { value: '123-4567', rawValue: '1234567', complete: true, changed: true, rejected: [] } })
+  const redone = await historyInput(field, 'historyRedo')
+  expect(redone).toMatchObject({ value: '129-67', notifications: 1, sameEvent: true,
+    result: { value: '129-67', rawValue: '12967', complete: false, changed: true, rejected: [] } })
+  expect(redone.selection.slice(0, 2)).toEqual([3, 3])
+})
+
+test('one Undo and Redo move across the entire IME composition', async ({ page }) => {
+  const field = await attach(page)
+  await field.fill('123')
+  await field.evaluate((input) => {
+    input.dispatchEvent(new CompositionEvent('compositionstart'))
+    for (const value of ['123４', '123４５']) {
+      input.value = value
+      input.dispatchEvent(new InputEvent('input', { inputType: 'insertCompositionText', isComposing: true }))
+    }
+    input.dispatchEvent(new CompositionEvent('compositionend'))
+  })
+  await expect(field).toHaveValue('123-45')
+  expect(await historyInput(field, 'historyUndo')).toMatchObject({ value: '123', notifications: 1, sameEvent: true })
+  expect(await historyInput(field, 'historyRedo')).toMatchObject({ value: '123-45', notifications: 1, sameEvent: true })
+})
+
+test('native changes take priority and new edits discard the previous Redo branch', async ({ page }) => {
+  const field = await attach(page)
+  await field.fill('123')
+  await field.press('4')
+  await field.press('5')
+  expect(await historyInput(field, 'historyUndo', '123-4')).toMatchObject({ value: '123-4', notifications: 1, sameEvent: true })
+  expect(await historyInput(field, 'historyUndo')).toMatchObject({ value: '123', notifications: 1, sameEvent: true })
+  await field.press('6')
+  expect(await historyInput(field, 'historyRedo')).toMatchObject({ value: '123-6', notifications: 0 })
+  expect(await historyInput(field, 'historyUndo', '8765432')).toMatchObject({ value: '876-5432', notifications: 1 })
+  expect(await historyInput(field, 'historyRedo')).toMatchObject({ value: '876-5432', notifications: 0 })
+})
+
+test('a rejected edit cannot accidentally undo an earlier edit', async ({ page }) => {
+  const field = await attach(page, { preset: 'postalCode', invalid: 'drop' })
+  await field.fill('123')
+  await field.press('4')
+  await field.press('x')
+  await expect(field).toHaveValue('123-4')
+  expect(await historyInput(field, 'historyUndo')).toMatchObject({ value: '123-4', notifications: 0 })
+})
+
+for (const boundary of ['reset', 'canceled reset', 'sync', 'detach']) {
+  test(`Undo respects the history boundary for ${boundary}`, async ({ page }) => {
+    const field = await attachForm(page, '123')
+    await field.focus()
+    await cursor(field, 3)
+    await field.press('4')
+    await expect(field).toHaveValue('123-4')
+    await field.evaluate(async (input, boundary) => {
+      if (boundary === 'reset' || boundary === 'canceled reset') {
+        input.defaultValue = input.value
+        if (boundary === 'canceled reset') input.form.addEventListener('reset', (event) => event.preventDefault(), { once: true })
+        input.form.reset()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      } else if (boundary === 'sync') {
+        input.value = '987'
+        window.controller.sync()
+        input.value = '123-4'
+        window.controller.sync()
+      } else {
+        const { attachInputMask } = await import('/lib/dom.js')
+        window.controller.detach()
+        window.controller = attachInputMask(input, { mask: { preset: 'postalCode' } })
+        window.controller.sync()
+      }
+    }, boundary)
+    if (boundary === 'canceled reset') {
+      expect(await historyInput(field, 'historyUndo')).toMatchObject({ value: '123', notifications: 1, sameEvent: true })
+    } else {
+      expect(await historyInput(field, 'historyUndo')).toMatchObject({ value: '123-4', notifications: 0 })
+    }
+  })
+}
+
 for (const method of ['button', 'form.reset()']) {
   test(`formats the default value after a reset via ${method}`, async ({ page }) => {
     const field = await attachForm(page)

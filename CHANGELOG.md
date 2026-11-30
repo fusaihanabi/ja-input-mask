@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6
+
+- Restore the recorded value and selection when a browser Undo or Redo event leaves a masked edit unchanged.
+
 ## 0.1.5
 
 - Format values restored by a form reset and report changes through `onChange` after the reset completes.
