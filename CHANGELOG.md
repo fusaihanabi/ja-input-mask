@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- Format values restored by a form reset and report changes through `onChange` after the reset completes.
+
 ## 0.1.4
 
 - Keep the DOM controller's `isComposing` true while IME commit formatting is queued so it agrees with `sync()`.

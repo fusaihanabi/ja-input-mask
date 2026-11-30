@@ -30,6 +30,171 @@ async function cursor(field, start, end = start, direction = 'none') {
   await field.evaluate((input, range) => input.setSelectionRange(...range), [start, end, direction])
 }
 
+async function attachForm(page, defaultValue = '１２３４５６７', external = false) {
+  const field = await attach(page)
+  await field.evaluate((input, { defaultValue, external }) => {
+    const form = document.createElement('form')
+    form.id = 'test-form'
+    const button = document.createElement('button')
+    button.type = 'reset'
+    button.textContent = 'Reset test form'
+    form.append(button)
+    input.before(form)
+    if (external) input.setAttribute('form', form.id)
+    else form.prepend(input)
+    input.defaultValue = defaultValue
+    input.value = defaultValue
+    window.controller.sync()
+  }, { defaultValue, external })
+  return field
+}
+
+for (const method of ['button', 'form.reset()']) {
+  test(`formats the default value after a reset via ${method}`, async ({ page }) => {
+    const field = await attachForm(page)
+    await field.fill('9876543')
+    await field.evaluate((input) => {
+      input.form.addEventListener('reset', (event) => {
+        window.resetEvent = event
+        window.duringReset = { value: input.value, count: window.results.length }
+      }, { once: true })
+    })
+    if (method === 'button') await page.getByRole('button', { name: 'Reset test form' }).click()
+    else {
+      const immediate = await field.evaluate((input) => {
+        input.form.reset()
+        return { value: input.value, count: window.results.length }
+      })
+      expect(immediate).toEqual({ value: '１２３４５６７', count: 2 })
+    }
+    await expect(field).toHaveValue('123-4567')
+    const result = await field.evaluate((input) => {
+      const notice = window.notifications.at(-1)
+      return { during: window.duringReset, count: window.results.length, result: window.results.at(-1),
+        notifiedValue: notice.value, sameEvent: notice.event === window.resetEvent, defaultValue: input.defaultValue }
+    })
+    expect(result.during).toEqual({ value: '987-6543', count: 2 })
+    expect(result).toMatchObject({ count: 3, result: { value: '123-4567', rawValue: '1234567', complete: true },
+      notifiedValue: '123-4567', sameEvent: true, defaultValue: '１２３４５６７' })
+  })
+}
+
+test('a reset with no changes skips notification, but reformatting the default value notifies', async ({ page }) => {
+  const field = await attachForm(page, '123-4567')
+  const counts = await field.evaluate(async (input) => {
+    input.setSelectionRange(input.value.length, input.value.length)
+    window.controller.sync()
+    const initialCount = window.results.length
+    input.form.reset()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const unchanged = window.results.length - initialCount
+    input.defaultValue = '１２３４５６７'
+    input.form.reset()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    return { unchanged, reformatted: window.results.length - initialCount, eventType: window.notifications.at(-1).event?.type }
+  })
+  expect(counts).toEqual({ unchanged: 0, reformatted: 1, eventType: 'reset' })
+  await expect(field).toHaveValue('123-4567')
+})
+
+test('a later reset listener can prevent formatting and notification', async ({ page }) => {
+  const field = await attachForm(page)
+  await field.fill('9876543')
+  await cursor(field, 1, 4, 'backward')
+  const result = await field.evaluate(async (input) => {
+    input.form.addEventListener('reset', (event) => event.preventDefault(), { once: true })
+    input.form.reset()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    return { selection: [input.selectionStart, input.selectionEnd, input.selectionDirection], count: window.results.length }
+  })
+  expect(result).toEqual({ selection: [1, 4, 'backward'], count: 2 })
+  await expect(field).toHaveValue('987-6543')
+})
+
+test('an external field responds only to its owning form', async ({ page }) => {
+  const field = await attachForm(page, '１２３４５６７', true)
+  await field.fill('9876543')
+  const unrelated = await field.evaluate(async (input) => {
+    const other = document.createElement('form')
+    document.body.append(other)
+    other.reset()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    return { value: input.value, count: window.results.length }
+  })
+  expect(unrelated).toEqual({ value: '987-6543', count: 2 })
+  await field.evaluate((input) => input.form.reset())
+  await expect(field).toHaveValue('123-4567')
+  expect(await page.evaluate(() => window.notifications.at(-1).event?.type)).toBe('reset')
+})
+
+test('detaching after reset cancels pending formatting and stops observing the form', async ({ page }) => {
+  const field = await attachForm(page)
+  await field.fill('9876543')
+  const result = await field.evaluate(async (input) => {
+    input.form.reset()
+    window.controller.detach()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const afterDetach = input.value
+    input.defaultValue = '７６５４３２１'
+    input.form.reset()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    return { afterDetach, afterAnotherReset: input.value, count: window.results.length }
+  })
+  expect(result).toEqual({ afterDetach: '１２３４５６７', afterAnotherReset: '７６５４３２１', count: 2 })
+})
+
+for (const order of ['commit first', 'reset first', 'canceled reset']) {
+  test(`form reset and IME commit produce one finalized result with ${order}`, async ({ page }) => {
+    const field = await attachForm(page)
+    await field.fill('9876543')
+    const result = await field.evaluate(async (input, order) => {
+      const form = input.form
+      const commit = new CompositionEvent('compositionend')
+      let reset
+      form.addEventListener('reset', (event) => {
+        reset = event
+        if (order === 'canceled reset') event.preventDefault()
+      }, { once: true })
+      input.dispatchEvent(new CompositionEvent('compositionstart'))
+      input.value = '７６５４３２１'
+      if (order === 'reset first') {
+        form.reset()
+        input.dispatchEvent(commit)
+      } else {
+        input.dispatchEvent(commit)
+        form.reset()
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      const notice = window.notifications.at(-1)
+      return { value: input.value, count: window.results.length, eventType: notice.event?.type,
+        sameEvent: notice.event === (order === 'canceled reset' ? commit : reset), isComposing: notice.isComposing }
+    }, order)
+    const canceled = order === 'canceled reset'
+    expect(result).toEqual({ value: canceled ? '765-4321' : '123-4567', count: 3,
+      eventType: canceled ? 'compositionend' : 'reset', sameEvent: true, isComposing: false })
+  })
+}
+
+for (const endEvent of ['compositionend', 'input']) {
+  test(`an accepted reset waits for composition to end via ${endEvent}`, async ({ page }) => {
+    const field = await attachForm(page)
+    await field.fill('9876543')
+    const result = await field.evaluate(async (input, endEvent) => {
+      if (endEvent === 'compositionend') input.dispatchEvent(new CompositionEvent('compositionstart'))
+      input.value = '９８７'
+      input.dispatchEvent(new InputEvent('input', { isComposing: true }))
+      input.form.reset()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      const waiting = { value: input.value, count: window.results.length, isComposing: window.controller.isComposing }
+      input.dispatchEvent(endEvent === 'compositionend' ? new CompositionEvent('compositionend') : new InputEvent('input'))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      return { waiting, value: input.value, count: window.results.length, eventType: window.notifications.at(-1).event?.type }
+    }, endEvent)
+    expect(result).toEqual({ waiting: { value: '１２３４５６７', count: 2, isComposing: true },
+      value: '123-4567', count: 3, eventType: 'reset' })
+  })
+}
+
 test('native typing, Backspace and Delete preserve the edit position', async ({ page }) => {
   const field = await attach(page)
   await field.pressSequentially('1234567')
