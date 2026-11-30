@@ -11,8 +11,16 @@ async function attach(page, mask = { preset: 'postalCode' }) {
     input.id = 'test-field'
     document.body.prepend(input)
     window.results = []
+    window.notifications = []
     window.field = input
-    window.controller = attachInputMask(input, { mask: configuration, onChange(result) { window.results.push(result) } })
+    window.controller = attachInputMask(input, {
+      mask: configuration,
+      onChange(result, event) {
+        window.results.push(result)
+        window.notifications.push({ event, value: input.value, selectionStart: input.selectionStart,
+          selectionEnd: input.selectionEnd, isComposing: window.controller.isComposing })
+      },
+    })
     input.focus()
   }, mask)
   return page.locator('#test-field')
@@ -174,11 +182,13 @@ const orders = [
 for (const order of orders) {
   test(`synthetic IME sequence with ${order.name}`, async ({ page }) => {
     const field = await attach(page, { preset: 'postalCode', invalid: 'drop' })
-    const during = await field.evaluate((input, sequence) => {
+    const phases = await field.evaluate((input, sequence) => {
       const composition = (type, data) => input.dispatchEvent(new CompositionEvent(type, { data, bubbles: true }))
       const edit = (type, isComposing) => input.dispatchEvent(new InputEvent(type, {
         inputType: 'insertCompositionText', isComposing, bubbles: true,
       }))
+      const snapshot = () => ({ value: input.value, selectionStart: input.selectionStart,
+        selectionEnd: input.selectionEnd, selectionDirection: input.selectionDirection })
       composition('compositionstart', '')
       composition('compositionupdate', 'あ１２３')
       edit('beforeinput', true)
@@ -190,20 +200,90 @@ for (const order of orders) {
         input.value = '１２３４５６７'
         edit('input', true)
       }
-      composition('compositionend', '１２３４５６７')
+      window.commitEvent = new CompositionEvent('compositionend', { data: '１２３４５６７', bubbles: true })
+      input.dispatchEvent(window.commitEvent)
+      const beforeSync = snapshot()
+      const result = window.controller.sync()
+      const waiting = { beforeSync, afterSync: snapshot(), result, isComposing: window.controller.isComposing,
+        notifications: window.results.length }
       if (sequence.trailing) {
         input.value = '１２３４５６７'
+        input.setSelectionRange(7, 7)
         edit('input', false)
       }
-      return interim
+      return { interim, waiting, afterInput: [input.value, window.results.length, window.controller.isComposing] }
     }, order)
-    expect(during).toEqual(['あ１２３', 1, 4, 0, true])
+    expect(phases.interim).toEqual(['あ１２３', 1, 4, 0, true])
+    const waitingValue = order.commitAfterEnd ? 'あ１２３' : '１２３４５６７'
+    expect(phases.waiting.beforeSync.value).toBe(waitingValue)
+    expect(phases.waiting.afterSync).toEqual(phases.waiting.beforeSync)
+    expect(phases.waiting.result).toEqual({ ...phases.waiting.beforeSync, rawValue: waitingValue, complete: false,
+      changed: false, rejected: [] })
+    expect(phases.waiting.isComposing).toBe(true)
+    expect(phases.waiting.notifications).toBe(0)
+    expect(phases.afterInput).toEqual(['１２３４５６７', 0, true])
     await expect(field).toHaveValue('123-4567')
-    await expect(field).toHaveJSProperty('selectionStart', 8)
-    await field.evaluate((input) => input.dispatchEvent(new InputEvent('input', { bubbles: true })))
-    expect(await page.evaluate(() => window.results.length)).toBe(1)
+    const finalized = await field.evaluate((input) => {
+      input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      const synced = window.controller.sync()
+      const { event, ...observed } = window.notifications[0]
+      return { result: window.results[0], observed, eventType: event?.type, sameEvent: event === window.commitEvent,
+        notifications: window.results.length, synced }
+    })
+    expect(finalized.result).toMatchObject({ value: '123-4567', rawValue: '1234567', complete: true,
+      selectionStart: 8, selectionEnd: 8, changed: true, rejected: [] })
+    expect(finalized.observed).toEqual({ value: '123-4567', selectionStart: 8, selectionEnd: 8, isComposing: false })
+    expect(finalized.eventType).toBe('compositionend')
+    expect(finalized.sameEvent).toBe(true)
+    expect(finalized.notifications).toBe(1)
+    expect(finalized.synced).toEqual({ ...finalized.result, changed: false })
   })
 }
+
+test('an unchanged IME commit leaves the waiting state without another notification', async ({ page }) => {
+  const field = await attach(page)
+  await field.fill('1234567')
+  const result = await field.evaluate(async (input) => {
+    const { value, selectionStart, selectionEnd, selectionDirection } = input
+    input.dispatchEvent(new CompositionEvent('compositionstart'))
+    input.value = '１２３４５６７'
+    input.dispatchEvent(new InputEvent('input', { isComposing: true }))
+    input.value = value
+    input.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
+    input.dispatchEvent(new CompositionEvent('compositionend'))
+    const waiting = window.controller.isComposing
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    return { waiting, finished: !window.controller.isComposing, notifications: window.results.length }
+  })
+  expect(result).toEqual({ waiting: true, finished: true, notifications: 1 })
+  await expect(field).toHaveValue('123-4567')
+})
+
+test('a custom mask receives the same composition state as the controller during sync', async ({ page }) => {
+  const field = await attach(page)
+  const result = await field.evaluate(async (input) => {
+    const { attachInputMask } = await import('/lib/dom.js')
+    const { createInputMask } = await import('/lib/core.js')
+    window.controller.detach()
+    const mask = createInputMask({ preset: 'postalCode' })
+    const states = []
+    const controller = attachInputMask(input, {
+      mask(state) {
+        states.push([state.isComposing, controller.isComposing])
+        return mask(state)
+      },
+    })
+    input.dispatchEvent(new CompositionEvent('compositionstart'))
+    input.value = '１２３４５６７'
+    controller.sync()
+    input.dispatchEvent(new CompositionEvent('compositionend'))
+    controller.sync()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    return states
+  })
+  expect(result).toEqual([[true, true], [true, true], [false, false]])
+  await expect(field).toHaveValue('123-4567')
+})
 
 test('isComposing alone suppresses editing until a non-composing input', async ({ page }) => {
   const field = await attach(page, { preset: 'postalCode', invalid: 'drop' })
@@ -228,13 +308,17 @@ test('duplicate attach is idempotent and detach cancels pending composition work
   await page.keyboard.insertText('１２３４')
   await expect(field).toHaveValue('123-4')
   expect(await page.evaluate(() => window.results.length)).toBe(1)
-  await field.evaluate((input) => {
+  const detached = await field.evaluate(async (input) => {
     input.dispatchEvent(new CompositionEvent('compositionstart'))
     input.value = '１２３４５'
     input.dispatchEvent(new CompositionEvent('compositionend'))
+    const waiting = window.controller.isComposing
     window.controller.detach()
     window.controller.detach()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    return { waiting, detached: !window.controller.isComposing }
   })
+  expect(detached).toEqual({ waiting: true, detached: true })
   await expect(field).toHaveValue('１２３４５')
   await field.press('6')
   await expect(field).toHaveValue('１２３４５6')

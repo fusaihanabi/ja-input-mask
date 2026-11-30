@@ -10,6 +10,7 @@ export interface AttachInputMaskOptions {
 }
 
 export interface InputMaskController {
+  /** True during composition and while the committed value is waiting to be formatted. */
   readonly isComposing: boolean
   sync(): MaskResult
   detach(): void
@@ -42,9 +43,13 @@ export function attachInputMask(field: TextField, options: AttachInputMaskOption
   let before: { event: InputEvent; state: InputSnapshot } | undefined
   let last: Required<InputSnapshot> | undefined
 
+  function isCompositionProtected(): boolean {
+    return composing || inputComposing || pending !== undefined
+  }
+
   function apply(event: Event | null, inputType?: string, previous?: InputSnapshot): MaskResult {
     const current = read(field)
-    const isComposing = composing || inputComposing || pending !== undefined
+    const isComposing = isCompositionProtected()
     const result = mask({ ...current, isComposing, ...(inputType && { inputType }), ...(previous && { previous }) })
     if (!active || isComposing) return result
     if (result.value !== current.value) field.value = result.value
@@ -110,7 +115,7 @@ export function attachInputMask(field: TextField, options: AttachInputMaskOption
     ['compositionupdate', onCompositionUpdate], ['compositionend', onCompositionEnd],
   ] as const
   const controller: InputMaskController = {
-    get isComposing() { return composing || inputComposing },
+    get isComposing() { return isCompositionProtected() },
     sync() { return apply(null) },
     detach() {
       if (!active) return

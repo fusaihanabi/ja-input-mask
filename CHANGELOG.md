@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Keep the DOM controller's `isComposing` true while IME commit formatting is queued so it agrees with `sync()`.
+
 ## 0.1.3
 
 - Restore the previous phone number and caret when inserting or pasting digits would trigger a shorter automatic limit and discard existing digits.

@@ -69,7 +69,12 @@ function log(event) {
   events.prepend(item)
   if (events.children.length > 16) events.lastElementChild.remove()
   byId('empty-log').hidden = true
-  requestAnimationFrame(render)
+  if (event.type === 'compositionend') {
+    // Refresh after the queued formatting even if the commit does not notify onChange.
+    requestAnimationFrame(() => setTimeout(render, 0))
+  } else {
+    requestAnimationFrame(render)
+  }
 }
 
 function enter(value) {
