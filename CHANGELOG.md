@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7
+
+- Restore Undo and Redo from standard keyboard shortcuts when the browser sends no history events for a masked edit.
+
 ## 0.1.6
 
 - Restore the recorded value and selection when a browser Undo or Redo event leaves a masked edit unchanged.

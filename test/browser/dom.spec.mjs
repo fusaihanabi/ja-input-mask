@@ -63,49 +63,134 @@ async function historyInput(field, inputType, nativeValue) {
 }
 
 for (const continued of [false, true]) {
-  test(`Undo and Redo restore a masked edit${continued ? ' followed by ordinary typing' : ''}`, async ({ page, browserName }) => {
+  test(`keyboard Undo and Redo restore a masked edit${continued ? ' followed by ordinary typing' : ''}`, async ({ page }) => {
     const field = await attach(page)
     await field.evaluate((input) => {
-      window.nativeHistoryEvents = 0
       input.addEventListener('input', (event) => {
-        if (event.isTrusted && (event.inputType === 'historyUndo' || event.inputType === 'historyRedo')) {
-          window.nativeHistoryEvents++
-        }
+        if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') window.historyEvent = event
+      })
+      input.addEventListener('keydown', (event) => {
+        if (event.key.toLowerCase() === 'z') window.historyKey = event
       })
       input.value = '123'
       input.setSelectionRange(3, 3)
       window.controller.sync()
     })
     const step = async (type, value) => {
-      const count = await page.evaluate(() => window.nativeHistoryEvents)
-      const previousValue = await field.inputValue()
+      const count = await page.evaluate(() => {
+        window.historyEvent = undefined
+        return window.notifications.length
+      })
       await field.press(type === 'historyUndo' ? 'ControlOrMeta+z' : 'ControlOrMeta+Shift+z')
-      const fired = (await page.evaluate(() => window.nativeHistoryEvents)) > count
-      if (browserName === 'firefox' && !fired) {
-        // Firefox can clear the native stack after a programmatic value write.
-        await expect(field).toHaveValue(previousValue)
-        await historyInput(field, type)
-      } else {
-        expect(fired).toBe(true)
-      }
       await expect(field).toHaveValue(value)
-      return fired
+      const notice = await field.evaluate(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        const { event, value } = window.notifications.at(-1)
+        return { count: window.notifications.length, value, nativeType: window.historyEvent?.inputType,
+          eventType: event.type, originalEvent: event === (window.historyEvent ?? window.historyKey) }
+      })
+      expect(notice).toEqual({ count: count + 1, value, nativeType: notice.nativeType,
+        eventType: notice.nativeType ? 'input' : 'keydown', originalEvent: true })
+      if (notice.nativeType) expect(notice.nativeType).toBe(type)
     }
     await field.press('4')
     await expect(field).toHaveValue('123-4')
     if (continued) {
       await field.press('5')
       await expect(field).toHaveValue('123-45')
-      expect(await step('historyUndo', '123-4')).toBe(true)
+      await step('historyUndo', '123-4')
     }
     await step('historyUndo', '123')
     await expect(field).toHaveJSProperty('selectionStart', 3)
     await step('historyRedo', '123-4')
     await expect(field).toHaveJSProperty('selectionStart', 5)
     if (continued) await step('historyRedo', '123-45')
-    expect(await page.evaluate(() => window.notifications.map(({ event }) => event?.inputType))).toEqual(continued
-      ? [undefined, 'insertText', 'insertText', 'historyUndo', 'historyUndo', 'historyRedo', 'historyRedo']
-      : [undefined, 'insertText', 'historyUndo', 'historyRedo'])
+  })
+}
+
+test('keyboard fallback restores backward selections and uses the original Meta shortcut', async ({ page }) => {
+  const field = await attach(page)
+  await field.fill('1234567')
+  await cursor(field, 2, 6, 'backward')
+  await page.keyboard.insertText('９')
+  const shortcut = (shiftKey) => field.evaluate(async (input, shiftKey) => {
+    const key = new KeyboardEvent('keydown', { key: shiftKey ? 'Z' : 'z', metaKey: true, shiftKey, bubbles: true, cancelable: true })
+    const count = window.notifications.length
+    input.dispatchEvent(key)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    return { value: input.value, selection: [input.selectionStart, input.selectionEnd, input.selectionDirection],
+      notifications: window.notifications.length - count, sameEvent: window.notifications.at(-1).event === key,
+      result: window.results.at(-1) }
+  }, shiftKey)
+
+  expect(await shortcut(false)).toMatchObject({ value: '123-4567', selection: [2, 6, 'backward'], notifications: 1,
+    sameEvent: true, result: { rawValue: '1234567', complete: true, changed: true } })
+  expect(await shortcut(true)).toMatchObject({ value: '129-67', notifications: 1, sameEvent: true,
+    result: { rawValue: '12967', complete: false, changed: true } })
+
+  await shortcut(false)
+  await page.keyboard.insertText('８')
+  expect(await shortcut(true)).toMatchObject({ value: '128-67', notifications: 0 })
+})
+
+for (const canceledEvent of ['keydown', 'beforeinput']) {
+  test(`a canceled ${canceledEvent} prevents keyboard history fallback`, async ({ page }) => {
+    const field = await attach(page)
+    await field.fill('123')
+    await field.press('4')
+    const result = await field.evaluate(async (input, canceledEvent) => {
+      const count = window.notifications.length
+      const key = new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true })
+      const history = new InputEvent('beforeinput', { inputType: 'historyUndo', bubbles: true, cancelable: true })
+      document.addEventListener(canceledEvent, (event) => event.preventDefault(), { once: true })
+      input.dispatchEvent(key)
+      if (canceledEvent === 'beforeinput') input.dispatchEvent(history)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      return { value: input.value, count: window.notifications.length - count,
+        canceled: (canceledEvent === 'keydown' ? key : history).defaultPrevented }
+    }, canceledEvent)
+    expect(result).toEqual({ value: '123-4', count: 0, canceled: true })
+    expect(await historyInput(field, 'historyUndo')).toMatchObject({ value: '123', notifications: 1 })
+  })
+}
+
+for (const boundary of ['blur', 'edit', 'reset', 'detach', 'compositionstart', 'compositionend', 'isComposing']) {
+  test(`keyboard history fallback respects ${boundary}`, async ({ page }) => {
+    const field = await attachForm(page, '123')
+    await field.focus()
+    await cursor(field, 3)
+    await field.press('4')
+    const result = await field.evaluate(async (input, boundary) => {
+      const key = new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, cancelable: true,
+        isComposing: boundary === 'isComposing' })
+      if (boundary === 'compositionend') {
+        input.dispatchEvent(new CompositionEvent('compositionstart'))
+        input.dispatchEvent(new CompositionEvent('compositionend'))
+      }
+      input.dispatchEvent(key)
+      if (boundary === 'blur') {
+        const { selectionStart, selectionEnd, selectionDirection } = input
+        input.blur()
+        input.focus()
+        input.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
+      } else if (boundary === 'edit') {
+        for (const [inputType, value] of [['insertText', '123-45'], ['deleteContentBackward', '123-4']]) {
+          input.dispatchEvent(new InputEvent('beforeinput', { inputType }))
+          input.value = value
+          input.dispatchEvent(new InputEvent('input', { inputType }))
+        }
+      } else if (boundary === 'reset') {
+        input.defaultValue = input.value
+        input.form.reset()
+      } else if (boundary === 'detach') {
+        window.controller.detach()
+      } else if (boundary === 'compositionstart') {
+        input.dispatchEvent(new CompositionEvent('compositionstart'))
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      return { value: input.value, fallback: window.notifications.some(({ event }) => event === key) }
+    }, boundary)
+    expect(result).toEqual({ value: '123-4', fallback: false })
   })
 }
 

@@ -12,7 +12,7 @@ npm公開後はパッケージ名でインストールできます。
 npm install ja-input-mask
 ```
 
-このリポジトリのコードを試す場合は `npm ci` と `npm pack` を実行し、生成された `ja-input-mask-0.1.6.tgz` を利用側のプロジェクトでインストールできます。
+このリポジトリのコードを試す場合は `npm ci` と `npm pack` を実行し、生成された `ja-input-mask-0.1.7.tgz` を利用側のプロジェクトでインストールできます。
 
 ```ts
 import { applyInputMask, maskPostalCode } from 'ja-input-mask/core'
@@ -52,10 +52,10 @@ controller.sync() // 初期値やスクリプトで設定した値にも適用
 npm公開後は、公開版のバージョンを指定して `<script type="module">` から読み込めます。公開前にブラウザで使う場合は、`npm run build` で生成した `dist/` を静的サーバーに配置し、`./dist/dom.js` を読み込んでください。
 
 ```js
-import { attachInputMask } from 'https://cdn.jsdelivr.net/npm/ja-input-mask@0.1.6/dist/dom.js'
+import { attachInputMask } from 'https://cdn.jsdelivr.net/npm/ja-input-mask@0.1.7/dist/dom.js'
 ```
 
-UNPKGのURLは `https://unpkg.com/ja-input-mask@0.1.6/dist/dom.js` です。
+UNPKGのURLは `https://unpkg.com/ja-input-mask@0.1.7/dist/dom.js` です。
 
 ## プリセット
 

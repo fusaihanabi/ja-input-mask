@@ -49,6 +49,7 @@ export function attachInputMask(field: TextField, options: AttachInputMaskOption
   let compositionStart: Snapshot | undefined
   let pending: ReturnType<typeof setTimeout> | undefined
   let resetTask: ReturnType<typeof setTimeout> | undefined
+  let historyKeyTask: ReturnType<typeof setTimeout> | undefined
   const pendingResets: { form: HTMLFormElement; event: Event }[] = []
   const resetTargets = new Set([field.ownerDocument, field.getRootNode()])
   let before: { event: InputEvent; state: Snapshot } | undefined
@@ -60,13 +61,25 @@ export function attachInputMask(field: TextField, options: AttachInputMaskOption
     return composing || inputComposing || pending !== undefined
   }
 
+  function cancelHistoryKey(): void {
+    if (historyKeyTask !== undefined) clearTimeout(historyKeyTask)
+    historyKeyTask = undefined
+  }
+
   function clearHistory(): void {
+    cancelHistoryKey()
     history.length = 0
     historyPosition = 0
   }
 
   function historyValue(): string | undefined {
     return history[historyPosition - 1]?.after.value ?? history[historyPosition]?.before.value
+  }
+
+  function historyTarget(direction: -1 | 1, value: string): Snapshot | undefined {
+    if (historyValue() !== value || !history.some((entry) => entry.rewritten)) return undefined
+    if (pendingResets.some((reset) => reset.form === field.form && !reset.event.defaultPrevented)) return undefined
+    return direction === -1 ? history[historyPosition - 1]?.before : history[historyPosition]?.after
   }
 
   function recordEdit(previous: Snapshot | undefined, current: Snapshot, updated: Snapshot): void {
@@ -104,10 +117,8 @@ export function attachInputMask(field: TextField, options: AttachInputMaskOption
     const isComposing = isCompositionProtected()
     const direction = inputType === 'historyUndo' ? -1 : inputType === 'historyRedo' ? 1 : 0
     const matchesHistory = direction !== 0 && previous !== undefined && previous.value === historyValue()
-    const canRestore = matchesHistory && !isComposing && pendingResets.length === 0 && current.value === previous.value &&
-      history.some((entry) => entry.rewritten)
-    const restored = !canRestore ? undefined
-      : direction === -1 ? history[historyPosition - 1]?.before : history[historyPosition]?.after
+    const restored = matchesHistory && !isComposing && current.value === previous.value
+      ? historyTarget(direction, current.value) : undefined
     const masked = mask({ ...(restored ?? current), isComposing, ...(inputType && { inputType }),
       ...(previous && !restored && { previous }) })
     if (!active || isComposing) return masked
@@ -166,6 +177,7 @@ export function attachInputMask(field: TextField, options: AttachInputMaskOption
   }
 
   function onCompositionStart(): void {
+    cancelHistoryKey()
     cancelCommit()
     before = undefined
     composing = true
@@ -173,6 +185,7 @@ export function attachInputMask(field: TextField, options: AttachInputMaskOption
   }
 
   function onCompositionUpdate(): void {
+    cancelHistoryKey()
     composing = true
   }
 
@@ -191,12 +204,15 @@ export function attachInputMask(field: TextField, options: AttachInputMaskOption
   }
 
   function onBeforeInput(event: Event): void {
+    // A native history attempt may be canceled before it emits input.
+    cancelHistoryKey()
     const edit = event as InputEvent
     if (composing || pending !== undefined || edit.isComposing) return
     before = { event: edit, state: read(field) }
   }
 
   function onInput(event: Event): void {
+    cancelHistoryKey()
     const edit = event as InputEvent
     if (pending !== undefined) return
     inputComposing = edit.isComposing === true
@@ -211,7 +227,32 @@ export function attachInputMask(field: TextField, options: AttachInputMaskOption
     apply(event, edit.inputType, previous)
   }
 
+  function canHandleHistoryKey(): boolean {
+    return active && !isCompositionProtected() && !field.readOnly && field.matches(':focus:enabled')
+  }
+
+  function onKeyDown(event: Event): void {
+    const key = event as KeyboardEvent
+    if (key.defaultPrevented || key.isComposing || key.altKey || key.ctrlKey === key.metaKey ||
+        key.key.toLowerCase() !== 'z' || !canHandleHistoryKey()) return
+    const snapshot = read(field)
+    const direction = key.shiftKey ? 1 : -1
+    const target = historyTarget(direction, snapshot.value)
+    if (!target) return
+    const position = historyPosition
+    cancelHistoryKey()
+    // Let the browser dispatch its history events and let other listeners cancel the shortcut.
+    historyKeyTask = setTimeout(() => {
+      historyKeyTask = undefined
+      if (key.defaultPrevented || !canHandleHistoryKey() || historyPosition !== position ||
+          !same(snapshot, read(field)) || historyTarget(direction, snapshot.value) !== target) return
+      before = undefined
+      apply(key, direction === -1 ? 'historyUndo' : 'historyRedo', snapshot)
+    }, 0)
+  }
+
   const listeners = [
+    ['keydown', onKeyDown], ['blur', cancelHistoryKey],
     ['beforeinput', onBeforeInput], ['input', onInput], ['compositionstart', onCompositionStart],
     ['compositionupdate', onCompositionUpdate], ['compositionend', onCompositionEnd],
   ] as const

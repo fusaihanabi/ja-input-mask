@@ -21,7 +21,7 @@ test('demo navigation exposes working documentation, related links and clipboard
   await navigation.getByRole('link', { name: 'CDN', exact: true }).click()
   await page.getByRole('button', { name: 'jsDelivrのURLをコピー' }).click()
   await expect(page.locator('#cdn').getByRole('status')).toHaveText('コピーしました。')
-  expect(await page.evaluate(() => window.copiedText)).toBe('https://cdn.jsdelivr.net/npm/ja-input-mask@0.1.6/dist/dom.js')
+  expect(await page.evaluate(() => window.copiedText)).toBe('https://cdn.jsdelivr.net/npm/ja-input-mask@0.1.7/dist/dom.js')
 
   const related = page.getByRole('region', { name: '関連ライブラリ' })
   await expect(related.getByRole('listitem')).toHaveCount(7)
