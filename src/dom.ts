@@ -233,10 +233,13 @@ export function attachInputMask(field: TextField, options: AttachInputMaskOption
 
   function onKeyDown(event: Event): void {
     const key = event as KeyboardEvent
-    if (key.defaultPrevented || key.isComposing || key.altKey || key.ctrlKey === key.metaKey ||
-        key.key.toLowerCase() !== 'z' || !canHandleHistoryKey()) return
+    if (key.defaultPrevented || key.isComposing || key.altKey || key.ctrlKey === key.metaKey) return
+    const name = key.key.toLowerCase()
+    const windowsRedo = name === 'y' && key.ctrlKey && !key.shiftKey &&
+      field.ownerDocument.defaultView?.navigator.platform.startsWith('Win') === true
+    if ((name !== 'z' && !windowsRedo) || !canHandleHistoryKey()) return
     const snapshot = read(field)
-    const direction = key.shiftKey ? 1 : -1
+    const direction = key.shiftKey || windowsRedo ? 1 : -1
     const target = historyTarget(direction, snapshot.value)
     if (!target) return
     const position = historyPosition

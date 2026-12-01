@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.8
+
+- Support Windows `Ctrl+Y` for Redo when the browser sends no history event.
+
 ## 0.1.7
 
 - Restore Undo and Redo from standard keyboard shortcuts when the browser sends no history events for a masked edit.

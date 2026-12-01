@@ -62,26 +62,34 @@ async function historyInput(field, inputType, nativeValue) {
   }, { inputType, nativeValue })
 }
 
-for (const continued of [false, true]) {
-  test(`keyboard Undo and Redo restore a masked edit${continued ? ' followed by ordinary typing' : ''}`, async ({ page }) => {
+for (const { continued, redoShortcut, suffix } of [
+  { continued: false, redoShortcut: 'ControlOrMeta+Shift+z', suffix: '' },
+  { continued: true, redoShortcut: 'ControlOrMeta+Shift+z', suffix: ' followed by ordinary typing' },
+  { continued: false, redoShortcut: 'Control+y', suffix: ' with Windows Ctrl+Y' },
+]) {
+  test(`keyboard Undo and Redo restore a masked edit${suffix}`, async ({ page }) => {
     const field = await attach(page)
-    await field.evaluate((input) => {
+    await field.evaluate((input, windowsShortcut) => {
+      // The browser job in CI runs on Linux. Exercise Windows shortcut recognition there as well.
+      if (windowsShortcut && !navigator.platform.startsWith('Win')) {
+        Object.defineProperty(navigator, 'platform', { value: 'Win32', configurable: true })
+      }
       input.addEventListener('input', (event) => {
         if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') window.historyEvent = event
       })
       input.addEventListener('keydown', (event) => {
-        if (event.key.toLowerCase() === 'z') window.historyKey = event
+        if (['z', 'y'].includes(event.key.toLowerCase())) window.historyKey = event
       })
       input.value = '123'
       input.setSelectionRange(3, 3)
       window.controller.sync()
-    })
+    }, redoShortcut === 'Control+y')
     const step = async (type, value) => {
       const count = await page.evaluate(() => {
         window.historyEvent = undefined
         return window.notifications.length
       })
-      await field.press(type === 'historyUndo' ? 'ControlOrMeta+z' : 'ControlOrMeta+Shift+z')
+      await field.press(type === 'historyUndo' ? 'ControlOrMeta+z' : redoShortcut)
       await expect(field).toHaveValue(value)
       const notice = await field.evaluate(async () => {
         await new Promise((resolve) => setTimeout(resolve, 0))
@@ -107,6 +115,62 @@ for (const continued of [false, true]) {
     if (continued) await step('historyRedo', '123-45')
   })
 }
+
+test('Windows Ctrl+Y fallback honors cancellation, IME protection, and a new edit after Undo', async ({ page }) => {
+  const field = await attach(page)
+  await field.fill('123')
+  await field.press('4')
+  expect(await historyInput(field, 'historyUndo')).toMatchObject({ value: '123' })
+  const shortcut = (guard) => field.evaluate(async (input, guard) => {
+    Object.defineProperty(navigator, 'platform', { value: 'Win32', configurable: true })
+    const key = new KeyboardEvent('keydown', { key: 'y', ctrlKey: true, bubbles: true, cancelable: true })
+    const count = window.notifications.length
+    if (guard === 'keydown' || guard === 'beforeinput') {
+      document.addEventListener(guard, (event) => event.preventDefault(), { once: true })
+    } else if (guard === 'composition') {
+      input.dispatchEvent(new CompositionEvent('compositionstart'))
+    }
+    input.dispatchEvent(key)
+    if (guard === 'beforeinput') {
+      input.dispatchEvent(new InputEvent('beforeinput', { inputType: 'historyRedo', bubbles: true, cancelable: true }))
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    if (guard === 'composition') {
+      input.dispatchEvent(new CompositionEvent('compositionend'))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    return { value: input.value, notifications: window.notifications.length - count,
+      sameEvent: window.notifications.at(-1).event === key }
+  }, guard)
+  for (const guard of ['keydown', 'beforeinput', 'composition']) {
+    expect(await shortcut(guard)).toEqual({ value: '123', notifications: 0, sameEvent: false })
+  }
+  expect(await shortcut(null)).toEqual({ value: '123-4', notifications: 1, sameEvent: true })
+  expect(await historyInput(field, 'historyUndo')).toMatchObject({ value: '123' })
+  await field.press('5')
+  expect(await shortcut(null)).toEqual({ value: '123-5', notifications: 0, sameEvent: false })
+})
+
+test('Ctrl+Y fallback requires Windows and the Ctrl modifier alone', async ({ page }) => {
+  const field = await attach(page)
+  await field.fill('123')
+  await field.press('4')
+  expect(await historyInput(field, 'historyUndo')).toMatchObject({ value: '123' })
+  const result = await field.evaluate(async (input) => {
+    const count = window.notifications.length
+    for (const [platform, modifiers] of [
+      ['MacIntel', { ctrlKey: true }], ['Linux x86_64', { ctrlKey: true }],
+      ['Win32', { metaKey: true }], ['Win32', { ctrlKey: true, shiftKey: true }],
+      ['Win32', { ctrlKey: true, altKey: true }], ['Win32', { ctrlKey: true, metaKey: true }],
+    ]) {
+      Object.defineProperty(navigator, 'platform', { value: platform, configurable: true })
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', ...modifiers }))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    return { value: input.value, notifications: window.notifications.length - count }
+  })
+  expect(result).toEqual({ value: '123', notifications: 0 })
+})
 
 test('keyboard fallback restores backward selections and uses the original Meta shortcut', async ({ page }) => {
   const field = await attach(page)
